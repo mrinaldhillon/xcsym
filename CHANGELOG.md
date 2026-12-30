@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-30
+
+### Fixed
+- The text at the start and `xcsym-doctor` no longer count the Swift files of
+  another checkout inside the project, such as a worktree in
+  `.claude/worktrees`. A current index looked out of date there.
+
 ## [1.3.0] - 2026-12-30
 
 ### Added

@@ -255,11 +255,34 @@ while IFS= read -r d; do
     [[ "$d" -nt "$FRESH_REF" ]] && FRESH_REF="$d"
 done < <(find "$INDEX_STORE" -type d 2>/dev/null)
 
+# own_files <root>: the files listed on standard input, without those of another
+# checkout inside <root>, such as a worktree in .claude/worktrees. The list also
+# holds every .git that find came by: a folder in a clone, a file in a worktree
+# or a submodule. A submodule's files are the project's, as in ProjectFiles.swift.
+own_files() {
+    ROOT="$1" /usr/bin/awk '
+        /\/\.git$/ {
+            if ($0 == ENVIRON["ROOT"] "/.git") next
+            if ((getline first < $0) > 0 && first ~ /\/modules\// && first !~ /\/worktrees\//) next
+            other[substr($0, 1, length($0) - 5)] = 1
+            next
+        }
+        { file[++count] = $0 }
+        END {
+            for (i = 1; i <= count; i++) {
+                folder = file[i]; own = 1
+                while (own && sub(/\/[^\/]*$/, "", folder)) if (folder in other) own = 0
+                if (own) print file[i]
+            }
+        }'
+}
+
 STALE_LIST=$(
-    find "$SCAN_ROOT" \
-        \( -name .git -o -name .build -o -name Pods -o -name node_modules \
+    find "$SCAN_ROOT" -name .git -prune -print -o \
+        \( -name .build -o -name Pods -o -name node_modules \
            -o -name DerivedData \) -prune -o \
-        -type f -name "*.swift" -newer "$FRESH_REF" -print 2>/dev/null
+        -type f -name "*.swift" -newer "$FRESH_REF" -print 2>/dev/null |
+        own_files "$SCAN_ROOT"
 ) || true
 
 STALE_COUNT=0

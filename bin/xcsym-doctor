@@ -354,20 +354,44 @@ pass "Last indexed: $index_mtime_human"
 
 section "Freshness"
 
+# Mirrors hooks/session-start.sh#own_files.
+# own_files <root>: the files listed on standard input, without those of another
+# checkout inside <root>, such as a worktree in .claude/worktrees. The list also
+# holds every .git that find came by: a folder in a clone, a file in a worktree
+# or a submodule. A submodule's files are the project's, as in ProjectFiles.swift.
+own_files() {
+    ROOT="$1" /usr/bin/awk '
+        /\/\.git$/ {
+            if ($0 == ENVIRON["ROOT"] "/.git") next
+            if ((getline first < $0) > 0 && first ~ /\/modules\// && first !~ /\/worktrees\//) next
+            other[substr($0, 1, length($0) - 5)] = 1
+            next
+        }
+        { file[++count] = $0 }
+        END {
+            for (i = 1; i <= count; i++) {
+                folder = file[i]; own = 1
+                while (own && sub(/\/[^\/]*$/, "", folder)) if (folder in other) own = 0
+                if (own) print file[i]
+            }
+        }'
+}
+
 project_dir=$(dirname "$PROJECT")
 # Same scan as hooks/session-start.sh, against the same $fresh_ref: find
 # compares mtimes itself (a stat fork per file took ~2 min on a 43k-file repo)
 # and vendored trees are pruned, since an Xcode build would not refresh them.
 # A non-zero find exit (vanished or denied path) fails loudly rather than
 # reporting a partial count as fresh.
-if ! stale_list=$(find "$project_dir" \
-        \( -name .git -o -name .build -o -name Pods -o -name node_modules \
+if ! stale_list=$(find "$project_dir" -name .git -prune -print -o \
+        \( -name .build -o -name Pods -o -name node_modules \
            -o -name DerivedData \) -prune -o \
         -type f -name "*.swift" -newer "$fresh_ref" -print 2>/dev/null); then
     fail "find traversal of $project_dir failed." \
          "Check permissions and retry; freshness results may be incomplete."
 else
     stale=0
+    stale_list=$(printf '%s\n' "$stale_list" | own_files "$project_dir")
     [[ -n "$stale_list" ]] && stale=$(printf '%s\n' "$stale_list" | wc -l | tr -d ' ')
 
     if (( stale == 0 )); then

@@ -550,6 +550,34 @@ case "$output" in
 esac
 ok 'a package opened in Xcode gets the note, one never opened does not'
 
+# ── Case 22: another checkout inside the project is not the project ───────────
+# Claude Code puts its worktrees in .claude/worktrees. A clone or a worktree has a
+# .git of its own; so has a submodule, whose files are the project's.
+home22="$root/home22"
+p22="$root/case22/Outer"
+ds22="$home22/Library/Developer/Xcode/DerivedData/Outer-abc/Index.noindex/DataStore"
+tree22="$p22/.claude/worktrees/one"
+mkdir -p "$p22/Outer.xcodeproj/project.xcworkspace" "$p22/.git" "$ds22" "$tree22/Sources" "$p22/clone/.git" "$p22/Vendored"
+printf 'gitdir: %s/.git/worktrees/one\n' "$p22" > "$tree22/.git"
+printf 'gitdir: ../.git/modules/Vendored\n' > "$p22/Vendored/.git"
+: > "$p22/Mine.swift"; : > "$p22/Vendored/Part.swift"
+: > "$tree22/Sources/Copy.swift"; : > "$p22/clone/Other.swift"
+touch -t 200001010000 "$ds22"
+run_hook "$p22" "$home22"
+case "$output" in
+    *"2 Swift file(s) newer than the index for Outer"*) ;;
+    *) fail "case22: expected the project's own two files counted, got: '$output'" ;;
+esac
+case "$output" in
+    *Copy.swift*|*Other.swift*) fail "case22: named a file of another checkout: '$output'" ;;
+esac
+doctor=$(HOME="$home22" PATH="$SHIM:$PATH" bash "${SCRIPT_DIR}/../../bin/xcsym-doctor" --project "$p22/Outer.xcodeproj" 2>&1)
+case "$doctor" in
+    *"2 Swift file(s) newer than the index."*) ;;
+    *) fail "case22: expected the doctor to count the same two files, got: '$doctor'" ;;
+esac
+ok 'a clone or a worktree inside the project is not counted, a submodule is, also by the doctor'
+
 # ── Case 19: the plugin registers both starts ─────────────────────────────────
 HOOKS_JSON="${SCRIPT_DIR}/../../hooks/hooks.json"
 command_of() { plutil -extract "hooks.$1.0.hooks.0.command" raw -o - "$HOOKS_JSON" 2>/dev/null; }
