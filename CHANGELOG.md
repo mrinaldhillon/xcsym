@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- The reminder before a text search also works for `grep`, `rg` and `git grep`
+  in the shell. Claude Code has no Grep tool by default on macOS, so it seldom
+  showed before.
+
 ### Security
 - The launcher fetches the program released with the plugin's own version, no
   longer the latest one, and starts it only if its SHA-256 is the one that
@@ -17,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is refused, it says why.
 
 ### Changed
+- The reminder shows only when a search across the project's Swift or
+  Objective-C files looks for a symbol, and names that symbol. A search for
+  text, or inside one file, no longer gets it.
 - `xcsym-doctor` no longer fails an Xcode app project for lacking a
   `compile_commands.json` or `buildServer.json`, which no tool needs. Its
   `--install` option, which fetched `xcode-build-server` with Homebrew, is gone.

@@ -170,7 +170,8 @@ the session state file stays keyed on the raw CWD.
   root: Claude Code also reads that as this repository's own list of servers,
   starts the server without a plugin around it, and reports that it failed.
 - `hooks/hooks.json` — declares the `SessionStart`, `SubagentStart` and
-  `PreToolUse` (Grep) hooks.
+  `PreToolUse` hooks. Claude Code has no Grep tool by default on macOS, so the
+  last also listens for `grep`, `rg` and `git grep` in Bash, one `if` rule each.
 - `skills/swift-symbols/SKILL.md` — the one skill. Its frontmatter
   `description` is what Claude scans to decide whether to load it; that is the
   load-bearing trigger, not the body. The body holds only what a tool's

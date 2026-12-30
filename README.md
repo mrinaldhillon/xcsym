@@ -139,7 +139,7 @@ and the Swift patterns `plan_rename` is tested on in
 
 - **`swift-symbols`** — how to read the index's answers and what they leave out, for finding uses, planning a refactor, renaming, changing a signature or deleting code.
 - **`SessionStart` and `SubagentStart` hooks** — say what the tools are for and how fresh the index is, to the session and to each subagent before its first step. An agent in a git worktree is told about that worktree's index.
-- **`PreToolUse` hook** (Grep) — when Claude is about to grep Swift/ObjC source (`*.swift`/`*.m`/`*.mm` glob, `type: swift`, or a Swift file path), injects a one-line reminder that the semantic xcsym tools and skill exist. Non-blocking — the Grep proceeds either way; free-text searches (TODOs, log messages) are unaffected.
+- **`PreToolUse` hook** (Grep, and `grep`, `rg` and `git grep` in the shell) — when a search covers the project's Swift or Objective-C files and looks for a symbol (`func refresh`, `UnitReader`, `.fetchUser(`), it names the tools that answer it, and when a word search is needed all the same. Searches for text, inside one file or on a pipe get no note. It never blocks a search.
 
 ## Troubleshooting
 
@@ -213,7 +213,7 @@ Claude Code
     ↓ (MCP over stdio)
 xcsym plugin
 ├── Skill           — how to read the index, and what it leaves out
-├── Hooks           — freshness warnings + nudge Claude off grep on Swift code
+├── Hooks           — freshness warnings + name the tool when a search looks for a symbol
 ├── Slash commands  — /xcsym:setup, /xcsym:status
 └── Swift binary    — MCP server, queries IndexStoreDB
     ↓ (reads LMDB)
