@@ -100,16 +100,16 @@ esac
 ok 'project one level up from CWD → "Baz"'
 
 # ── Case 4: trap backstop fires on an abnormal abort ─────────────────────────
-# Shim `shasum` to fail; under set -e/pipefail the state-file hash aborts the
-# script mid-stream. The trap must still force exit 0 AND emit its diagnostic,
-# rather than vanishing silently.
+# Shim `sed` to fail; under set -e/pipefail the project-name pipeline aborts
+# the script mid-stream. The trap must still force exit 0 AND emit its
+# diagnostic, rather than vanishing silently.
 BROKEN="$root/broken"
 mkdir -p "$BROKEN"
-cat > "$BROKEN/shasum" <<'EOF'
+cat > "$BROKEN/sed" <<'EOF'
 #!/usr/bin/env bash
 exit 3
 EOF
-chmod +x "$BROKEN/shasum"
+chmod +x "$BROKEN/sed"
 p4="$root/case4/Qux"
 mkdir -p "$p4/Qux.xcodeproj/project.xcworkspace"
 run_hook "$p4" "$root/home" "$BROKEN:$SHIM:$PATH"
@@ -128,10 +128,33 @@ mkdir -p "$home5/Library/Developer/Xcode/DerivedData/Cur-abc123/Index.noindex/Da
 run_hook "$p5" "$home5"
 [[ "$status" -eq 0 ]] || fail "case5: expected exit 0, got $status (output: '$output')"
 case "$output" in
-    *"Index is current for Cur"*) ;;
-    *) fail "case5: expected 'Index is current for Cur', got: '$output'" ;;
+    *"Index for Cur: no Swift file is newer than its last write"*) ;;
+    *) fail "case5: expected 'Index for Cur: no Swift file is newer …', got: '$output'" ;;
 esac
 ok 'populated index with no newer sources → "Index is current"'
+
+# ── Case 5b: frozen root, fresh nested write → "current" ─────────────────────
+# The regression case, and the one the other fixtures cannot catch: cases 6/7
+# backdate a DataStore with NO subdirectories, so the freshness reference
+# degenerates to the root and old and new code agree. Here the root is frozen at
+# 2000 (as a real store's root is, forever) while v5/units carries the actual
+# last write, with a source file dated in between. Reading the root alone counts
+# that source as newer and cries stale on a current index — which is exactly what
+# shipped. Expect "Index is current".
+home5b="$root/home5b"
+p5b="$root/case5b/Frozen"
+ds5b="$home5b/Library/Developer/Xcode/DerivedData/Frozen-abc/Index.noindex/DataStore"
+mkdir -p "$p5b/Frozen.xcodeproj/project.xcworkspace" "$ds5b/v5/units"
+: > "$p5b/Mine.swift"
+touch -t 201001010000 "$p5b/Mine.swift"   # newer than the root, older than units
+touch -t 200001010000 "$ds5b"             # frozen root, stamped AFTER mkdir bumped it
+run_hook "$p5b" "$home5b"
+[[ "$status" -eq 0 ]] || fail "case5b: expected exit 0, got $status (output: '$output')"
+case "$output" in
+    *"Index for Frozen: no Swift file is newer than its last write"*) ;;
+    *) fail "case5b: root-mtime regression — expected 'Index for Frozen: no Swift file is newer …', got: '$output'" ;;
+esac
+ok 'frozen store root with a fresh nested write reads as current, not stale'
 
 # ── Case 6: stale index → count + ellipsis truncation (>5 files) ─────────────
 home6="$root/home6"
@@ -151,6 +174,13 @@ case "$output" in
     *) fail "case6: expected ', ...' ellipsis when >5 files are stale, got: '$output'" ;;
 esac
 ok 'stale index reports count and truncates the file list with ellipsis'
+# The files can be a local package's own (its tests): Xcode does not
+# re-index those, so the note also names what does (2.2.6).
+case "$output" in
+    *'`swift build --build-tests`'*"language server started after the change"*) ;;
+    *) fail "case6: expected the note to name what re-indexes a package's own files, got: '$output'" ;;
+esac
+ok "stale note names what re-indexes a package's own files"
 
 # ── Case 7: vendored dependency trees must be pruned ─────────────────────────
 # SPM checkouts under .build (and Pods/node_modules) are not the user's code and
@@ -178,34 +208,191 @@ case "$output" in
 esac
 ok 'vendored trees (.build/Pods/node_modules) are pruned from the stale scan'
 
-# ── Case 8: a sibling repo's project must not be adopted ─────────────────────
+# ── Case 8: relative custom DerivedData location + unhashed container ────────
+# IDECustomDerivedDataLocation can be relative ("DerivedData"), resolved by
+# Xcode against the project/workspace's directory, and the resulting
+# container is named exactly "<ProjectName>" (no hash suffix).
+SHIM8="$root/shim8"
+mkdir -p "$SHIM8"
+cat > "$SHIM8/defaults" <<'EOF'
+#!/usr/bin/env bash
+echo "DerivedData"
+exit 0
+EOF
+chmod +x "$SHIM8/defaults"
+
+p8="$root/case8/Handled"
+mkdir -p "$p8/Handled.xcworkspace"
+ds8="$p8/DerivedData/Handled/Index.noindex/DataStore"
+mkdir -p "$ds8"
+cat > "$p8/DerivedData/Handled/info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>WorkspacePath</key><string>${p8}/Handled.xcworkspace</string></dict></plist>
+EOF
+run_hook "$p8" "$root/home8" "$SHIM8:$SHIM:$PATH"
+[[ "$status" -eq 0 ]] || fail "case8: expected exit 0, got $status (output: '$output')"
+case "$output" in
+    *"Index for Handled: no Swift file is newer than its last write"*) ;;
+    *) fail "case8: expected 'Index for Handled: no Swift file is newer …', got: '$output'" ;;
+esac
+ok 'relative custom DerivedData location resolves to the unhashed container'
+
+# ── Case 9: WorkspacePath provenance beats newest-mtime ──────────────────────
+# A newer, wrong-provenance container in the default base must not shadow the
+# correct (but older-mtime) container found via the relative custom location.
+SHIM9="$SHIM8"
+
+p9="$root/case9/Prov"
+mkdir -p "$p9/Prov.xcworkspace"
+home9="$root/home9"
+
+# Right container: relative custom base, correct WorkspacePath, FRESH DataStore.
+ds9_right="$p9/DerivedData/Prov/Index.noindex/DataStore"
+mkdir -p "$ds9_right"
+cat > "$p9/DerivedData/Prov/info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>WorkspacePath</key><string>${p9}/Prov.xcworkspace</string></dict></plist>
+EOF
+
+# Wrong container: default base, mismatching WorkspacePath, BACKDATED DataStore,
+# but a NEWER directory mtime than the right container so a pure-mtime pick
+# would choose it in error.
+ds9_wrong_dir="$home9/Library/Developer/Xcode/DerivedData/Prov-otherhash"
+ds9_wrong="$ds9_wrong_dir/Index.noindex/DataStore"
+mkdir -p "$ds9_wrong"
+cat > "$ds9_wrong_dir/info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>WorkspacePath</key><string>/some/other/Other.xcworkspace</string></dict></plist>
+EOF
+touch -t 200001010000 "$ds9_wrong"
+touch "$ds9_wrong_dir"   # newer directory mtime than the right container
+
+# A source file newer than the wrong (backdated) store but older than the
+# right (fresh) store — proves the correct container was actually used.
+touch -t 201001010000 "$p9/F.swift"
+
+run_hook "$p9" "$home9" "$SHIM9:$SHIM:$PATH"
+[[ "$status" -eq 0 ]] || fail "case9: expected exit 0, got $status (output: '$output')"
+case "$output" in
+    *"Index for Prov: no Swift file is newer than its last write"*) ;;
+    *) fail "case9: expected 'Index for Prov: no Swift file is newer …' (provenance must beat mtime), got: '$output'" ;;
+esac
+ok 'WorkspacePath provenance selects the correct container over a newer-mtime mismatch'
+
+# ── Case 10: a sibling repo's project must not be adopted ─────────────────────
 # Running from a non-Xcode repo that sits next to an Xcode repo (~/dev/tool next
 # to ~/dev/App/App.xcodeproj) must stay silent; otherwise the hook counts this
 # repo's sources against the sibling's index and reports a bogus stale count.
-home8="$root/home8"
-ds8="$home8/Library/Developer/Xcode/DerivedData/Sib-xyz/Index.noindex/DataStore"
-mkdir -p "$root/case8/Sib/Sib.xcodeproj/project.xcworkspace" "$root/case8/tool" "$ds8"
-touch -t 200001010000 "$ds8"
-: > "$root/case8/tool/Unrelated.swift"
-run_hook "$root/case8/tool" "$home8"
-[[ "$status" -eq 0 ]] || fail "case8: expected exit 0, got $status (output: '$output')"
-[[ -z "$output" ]] || fail "case8: sibling repo's project must not be adopted, got: '$output'"
+home10="$root/home10"
+ds10="$home10/Library/Developer/Xcode/DerivedData/Sib-xyz/Index.noindex/DataStore"
+mkdir -p "$root/case10/Sib/Sib.xcodeproj/project.xcworkspace" "$root/case10/tool" "$ds10"
+touch -t 200001010000 "$ds10"
+: > "$root/case10/tool/Unrelated.swift"
+run_hook "$root/case10/tool" "$home10"
+[[ "$status" -eq 0 ]] || fail "case10: expected exit 0, got $status (output: '$output')"
+[[ -z "$output" ]] || fail "case10: sibling repo's project must not be adopted, got: '$output'"
 ok "a sibling directory's project is not adopted"
 
-# ── Case 9: project in the parent → scan the project root, not just CWD ──────
+# ── Case 11: project in the parent → scan the project root, not just CWD ──────
 # From App/Sources, a stale file elsewhere in App/ is still stale for App's index.
-home9="$root/home9"
-p9="$root/case9/Up"
-ds9="$home9/Library/Developer/Xcode/DerivedData/Up-xyz/Index.noindex/DataStore"
-mkdir -p "$p9/Up.xcodeproj/project.xcworkspace" "$p9/Sources" "$p9/Tests" "$ds9"
-touch -t 200001010000 "$ds9"
-: > "$p9/Tests/OutsideCwd.swift"
-run_hook "$p9/Sources" "$home9"
-[[ "$status" -eq 0 ]] || fail "case9: expected exit 0, got $status (output: '$output')"
+home11="$root/home11"
+p11="$root/case11/Up"
+ds11="$home11/Library/Developer/Xcode/DerivedData/Up-xyz/Index.noindex/DataStore"
+mkdir -p "$p11/Up.xcodeproj/project.xcworkspace" "$p11/Sources" "$p11/Tests" "$ds11"
+touch -t 200001010000 "$ds11"
+: > "$p11/Tests/OutsideCwd.swift"
+run_hook "$p11/Sources" "$home11"
+[[ "$status" -eq 0 ]] || fail "case11: expected exit 0, got $status (output: '$output')"
 case "$output" in
     *"1 Swift file(s) newer than the index for Up"*OutsideCwd.swift*) ;;
-    *) fail "case9: expected stale scan rooted at the project dir, got: '$output'" ;;
+    *) fail "case11: expected stale scan rooted at the project dir, got: '$output'" ;;
 esac
 ok 'project found in the parent → stale scan covers the whole project root'
+
+# write_owner <derived_data_folder> <workspace_path>: Xcode's info.plist record.
+write_owner() {
+    plutil -create xml1 "$1/info.plist"
+    plutil -insert WorkspacePath -string "$2" "$1/info.plist"
+}
+
+# ── Case 12: symlinked CWD + worktrees sharing a name → this checkout's folder ─
+# The other checkout's folder is newer; recency alone would pick it. Run via a
+# symlink to the project dir, since Xcode records the real path. (Ported from
+# upstream c19bc1d.)
+home12="$root/home12"
+dd12="$home12/Library/Developer/Xcode/DerivedData"
+p12="$root/case12/Wt"
+mkdir -p "$p12/Wt.xcodeproj/project.xcworkspace" \
+         "$dd12/Wt-mine/Index.noindex/DataStore" "$dd12/Wt-other/Index.noindex/DataStore"
+ln -s "$p12" "$root/case12/link"
+write_owner "$dd12/Wt-mine" "$(cd -P "$p12" && pwd -P)/Wt.xcodeproj"
+write_owner "$dd12/Wt-other" "$root/case12/Wt.worktree/Wt.xcodeproj"
+touch -t 200001010000 "$dd12/Wt-mine/Index.noindex/DataStore" "$dd12/Wt-mine"
+touch -t 200101010000 "$dd12/Wt-other/Index.noindex/DataStore"
+run_hook "$root/case12/link" "$home12"
+[[ "$status" -eq 0 ]] || fail "case12: expected exit 0, got $status (output: '$output')"
+case "$output" in
+    *"Index for Wt: "*"(2000-01-01"*) ;;
+    *) fail "case12: expected this checkout's index (written 2000-01-01), got: '$output'" ;;
+esac
+ok "symlinked CWD: the same-named DerivedData folder whose WorkspacePath matches wins"
+
+# ── Case 13: only another checkout's folder exists → no index, not its index ──
+home13="$root/home13"
+dd13="$home13/Library/Developer/Xcode/DerivedData"
+p13="$root/case13/Wt"
+mkdir -p "$p13/Wt.xcodeproj/project.xcworkspace" "$dd13/Wt-other/Index.noindex/DataStore"
+write_owner "$dd13/Wt-other" "$root/case13/Wt.worktree/Wt.xcodeproj"
+run_hook "$p13" "$home13"
+[[ "$status" -eq 0 ]] || fail "case13: expected exit 0, got $status (output: '$output')"
+case "$output" in
+    *"No Xcode index found for Wt"*) ;;
+    *) fail "case13: another checkout's index must not be used, got: '$output'" ;;
+esac
+ok "a DerivedData folder owned by another checkout is never used"
+
+# ── Case 15: no session state file ───────────────────────────────────────────
+# Staleness is decided per file by the server from the index's unit dates; the
+# session edit list and its state file are gone (#10). The hook must not write
+# one.
+t15="$root/tmp15"; mkdir -p "$t15"
+output=$(TMPDIR="$t15" CLAUDE_PROJECT_DIR="$p5" HOME="$home5" PATH="$SHIM:$PATH" bash "$HOOK" 2>&1)
+status=$?
+[[ "$status" -eq 0 ]] || fail "case15: expected exit 0, got $status"
+leftover=$(find "$t15" -name 'xcindex-edited-*' | head -1)
+[[ -z "$leftover" ]] || fail "case15: the hook wrote a session state file: $leftover"
+ok 'the hook writes no session state file'
+
+# ── Case 14: the note's wording ──────────────────────────────────────────────
+# No branch may name tools "xcindex_*" (no tool has that prefix), call the index
+# "current" from one mtime comparison, or say a build in Xcode is needed (Xcode
+# re-indexes on its own while the project is open) (#9).
+for c in 1 5 6; do
+    case "$c" in
+        1) run_hook "$p1" ;;
+        5) run_hook "$p5" "$home5" ;;
+        6) run_hook "$p6" "$home6" ;;
+    esac
+    case "$output" in
+        *"xcindex_"*|*"Index is current"*|*"Build in Xcode"*)
+            fail "case14: note from case $c uses retired wording: '$output'" ;;
+    esac
+done
+case "$output" in
+    *"xcindex MCP tools"*) ;;
+    *) fail "case14: expected the stale note to name the xcindex MCP tools, got: '$output'" ;;
+esac
+run_hook "$p5" "$home5"
+case "$output" in
+    *"before a rename, a deletion or a signature change, also word-search the name"*) ;;
+    *) fail "case14: expected the rule for when a word search is also needed, got: '$output'" ;;
+esac
+case "$output" in
+    *"local package's tests"*) fail "case14: still says a local package's tests are not indexed: '$output'" ;;
+esac
+ok 'no note says "xcindex_*", "Index is current" or "Build in Xcode"; the note states the rule'
 
 printf '\nAll %d session-start hook checks passed.\n' "$PASS"

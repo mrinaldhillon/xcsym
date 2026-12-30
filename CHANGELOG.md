@@ -10,6 +10,487 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-23
+
+### Fixed
+- The server no longer crashes when it is told to stop (`SIGTERM` or
+  `SIGINT`). Its work was already saved by then, but each time left a crash
+  report, and the last check for helper processes still running was skipped.
+- The server reports the plugin's version. It had said 2.0.0 since that
+  release.
+
+### Changed
+- The binary to download is 14 MB instead of 40 MB: the names of internal
+  functions are stripped from it. They come with the release as
+  `xcindex.dSYM.zip`, to read a crash report with.
+
+## [3.0.0] - 2026-12-23
+
+### Removed
+- **Breaking:** the skills `swift-find-references`, `swift-blast-radius`,
+  `swift-refactor-plan` and `swift-rename-symbol`, and the subagent
+  `swift-refactor-specialist`. One skill, `swift-symbols`, holds what the
+  tools' own descriptions and answers cannot say. A large rename can go to a
+  general subagent, which can also build.
+
+### Changed
+- Answers come faster. On an app of 146 Swift files, against 2.2.8, the median
+  in milliseconds: `find_references` 281 to 26, `plan_rename` 274 to 30,
+  `find_symbol` 145 to 41, `blast_radius` 418 to 188, its slowest 9,277 to
+  1,131. The project's files are listed once per request, with git itself and
+  not its launcher; the `.build` folder is searched only where an index can be;
+  units and sources that have not changed are not gone through again; and
+  `blast_radius` reads each file's index record once.
+- `scripts/latency.py` measures the tools of two builds on a real project.
+
+### Fixed
+- `find_overrides` follows overrides at every level, where it stopped at the
+  first, and prints each one's USR. It gives an inherited implementation where
+  it is written, not the class that inherits it, and also lists what the symbol
+  itself overrides or implements.
+- `plan_rename` covers the whole family, whichever member it starts from: every
+  override and implementation, what they override or implement, and a
+  property's coding key. It refuses when one of them is the SDK's or a
+  dependency's (`overrides_symbol_outside_project`).
+- `plan_rename` finds a stored property's labels at the calls of its struct's
+  memberwise initializer, which the index often leaves out, and the `$name` and
+  `_name` that a macro such as `@State` makes of it.
+- `plan_rename` marks the declaration of a name that is also stored data (a
+  Codable key, a raw value, a SwiftData model or property) `name_is_stored`, and
+  says how to keep older data readable. A type that is Codable through a protocol
+  of the project's own counts.
+- `plan_rename` reads the project's Swift sources for uses the index leaves out
+  (a typed error in a function type, code under an `#if` that was not compiled,
+  a file in no target) and adds them, yellow, as `not_in_index`. A use in a file
+  the build generates is red (`generated_source`).
+- `find_references` of one symbol names the places where the source has the name
+  and the index no symbol of it. They are found by name, not by the index, and
+  kept apart from its rows.
+- `find_references` gives the column of the name after a module selector
+  (`Kit::Remote`), and a type once at `case Type.name`.
+- `blast_radius` finds covering tests by what a file holds (XCTest's methods,
+  `@Test`, `@Suite`), and by its name as before.
+- `plan_rename` refuses `_` as a new name; the Swift parser decides what a name
+  may be. An `#if` inside a string is no platform condition.
+- A green range of `plan_rename` always had the old name read at it, and covers
+  its backticks. Rows the compiler generated came back green over `Self(...)`, a
+  class header or a macro call; they are left out, and so is a use written
+  `Self`. A longer name that begins with the old one (`ThingBase` for `Thing`)
+  is no longer a match.
+- `plan_rename` refuses what it cannot plan: a parameter (`local_symbol`), an
+  operator, `init` or `subscript` (`not_a_plain_identifier`), what the build
+  generates (`generated_source`), and a name the compiler looks for, such as
+  `wrappedValue`, `buildBlock` or `CodingKeys` (`name_known_to_compiler`).
+- `plan_rename` finds a name after a module selector (`Kit::Remote`), and leaves
+  out a second row the compiler writes at `case Type.name`.
+- `plan_rename` refuses a dependency's symbols, which SwiftPM and Xcode build
+  from source and index, and what a build plugin writes; it gave them as green.
+- `plan_rename` and `find_references` list uses in an `#if` branch that was not
+  built, or a file of no target, for functions, variables and members without a
+  dot too.
+- A new name that already stands in a file of the plan is a warning
+  (`new_name_in_use`).
+- The source is read with the Swift project's own parser (swift-syntax). Each
+  Swift pattern a rename is tested on is in docs/rename-patterns.md.
+- sourcekit-lsp's locations are matched on lines with non-ASCII text, given in
+  byte columns like the rest, and left out where the name is not written.
+- A selector (`loadItem:`) is checked and ranged by its first part. A site with
+  the name Swift or Objective-C gives the symbol instead is yellow
+  (`objc_bridge`).
+- An edited header is named stale: it is judged by the units that include it.
+- A submodule's Swift files count as the project's, in `status` and in the note
+  that uses may be missing.
+
+## [2.2.5] to [2.2.8] - 2026-12
+
+From the feedback on mrinaldhillon/ios-kit#53 and ios-kit 0.64.2, whose
+language server now indexes local packages for the iPhone beside the older
+Mac store.
+
+### Fixed
+- The stale note names what re-indexes each file. Xcode re-indexes a file an
+  Xcode store holds (on its own while the project is open, or on a build in
+  Xcode or with `xcodebuild`). A file only a local package's own index holds,
+  such as its tests, is re-indexed by `swift build --build-tests` in the
+  package or a language server started after the change; the note said Xcode,
+  which never does. `status` marks those files `(package's own index)`, and the
+  session-start note names both.
+- A file whose code for another platform the index has not read since it
+  changed is named, instead of its `#if` code going missing without a word. A
+  file keeps a current unit for one platform while an older one for another is
+  dropped: a package indexed for the Mac, edited, then indexed for the iPhone,
+  or an app's simulator unit older than its device one. The file is named when
+  a dropped platform differs from every current one in what its `#if` lines
+  test (`os`/`canImport`, `targetEnvironment`, `arch`): in `status`, in answers
+  whose name appears in it ("Uses may be missing: … code for another
+  platform"), and as `plan_rename`'s `uses_outside_index`. On kardiya's store,
+  `Bench.swift` and `Probes.swift` (`#if targetEnvironment(simulator)`, last
+  indexed for the simulator before their edits) are named; `Cases.swift`
+  (`#if os(macOS)`) is not.
+- A relative custom DerivedData location resolves against a package folder
+  itself when the project is a package opened without an .xcodeproj, as Xcode
+  and `xcodebuild` do; it looked one folder up and found nothing.
+- A function is found by its bare name (#26). The index stores it with its
+  labels (`fetchUser(id:)`), and `find_symbol` and `find_references` matched
+  the exact name only: `fetchUser` found nothing or, where a property had the
+  name, gave the property alone and did not say that functions were left out.
+  A bare name now also matches the project's functions and enum cases of that
+  name, whatever their labels. The SDK's functions of that name are left out,
+  and the answer says how many and names one: `find_references` answers their
+  uses by its full name (`append(_:)`). A bare `init` matched 10,288 symbols on
+  a real project, 599 of them the project's, whose uses took 53 seconds to
+  gather and crowded the project's own out of the rows shown. Exact matches
+  answer as in 2.2.6, and `find_references` shows their rows first.
+- `find_references` counts the symbols and references of a name, and the
+  implicit ones among them, before it cuts the rows to `maxResults`, and says
+  when a symbol has no row shown. It counted the rows shown.
+- `find_references` with a `maxResults` below 1 shows one row, and `plan_rename`
+  with a `maxRanges` below 1 one range; a negative value stopped the server.
+
+### Changed
+- A call with neither `projectPath` nor `indexStorePath` still fails, but the
+  message names the project in the session's folder ("pass projectPath:
+  …/App.xcodeproj"), or lists several. It never answers from a guessed
+  project.
+- `find_symbol` prints each symbol's own name and puts those named exactly as
+  asked first, all of them. Of those a bare name matches by their labels, it
+  shows the first 100 and says how many there are. `find_references` prints
+  the name in each symbol's heading.
+- An empty answer says that the index leaves out what is declared inside a
+  function, and that an Objective-C method is named by its selector.
+
+
+### Fixed
+- `blast_radius` on a path with no file behind it (a mistyped path, or a file
+  about to be created) no longer answers "safe to edit in isolation". It says
+  the file does not exist at that path and its dependents cannot be judged.
+  Found by ios-kit's acceptance run of 2.2.4 (mrinaldhillon/ios-kit#53).
+
+## [2.2.4] - 2026-12-10
+
+
+From the v2.2.3 review on mrinaldhillon/ios-kit#53, the findings that change
+what sessions read.
+
+### Fixed
+- `find_references` no longer mixes same-named symbols without saying so. It
+  takes a `usr` for exactly one symbol. Asked by name, an answer whose rows
+  belong to several symbols opens with "N symbols named 'X'; pass usr for one."
+  and groups the rows under each symbol: kind, definition file:line, USR. On
+  kardiya, `Field` names three symbols: 91 unlabelled rows became 84, 4 and 3
+  under their symbols. A row with the `implicit` role (generated by the
+  compiler: a macro expansion, an implied call) is labelled as not a separate
+  use, and the counts say how many are implicit.
+- `blast_radius` never says "safe to edit in isolation" about a file the index
+  has not read as it is: for a file with no unit it says, first and in place of
+  a result, that the dependents are unknown, not absent; for a file changed
+  after its unit with no dependents found, the same. On a file in another
+  checkout (another clone, or a git worktree nested under the clone or not) it
+  says the answer describes the indexed project's files. `status` describes
+  unit-less files as outside every target or not indexed yet.
+- The texts state the rule for when a word search is also needed (ios-kit
+  0.64.0): for reading who uses a symbol, the answer is enough, and it names any
+  file it has no unit for; before a rename, a deletion or a signature change,
+  also word-search the name. The session-start and pre-grep notes, the skills,
+  the agent and the docs no longer say a local package's tests are not indexed
+  (they are, since 2.2.0), or that `find_references` is free of same-named
+  symbols. `plan_rename`'s texts say its name check skips implicit
+  occurrences, `init`, `deinit`, `subscript` and `callAsFunction`, and that
+  checking with sourcekit-lsp may index into `.build/index-build`.
+
+### Changed
+- `make test`, `make test_ci` and the CI's fixture steps run the Swift tests
+  through `scripts/swift-test.sh`, which puts fixture builds and index
+  databases in one folder (`XCINDEX_TEST_TMP`, `XCINDEX_DB_DIR`) and removes it
+  after the run. They had piled up to 940 folders and 7.4 GB in the per-user
+  temporary folder. `XCINDEX_DB_DIR` also relocates the server's databases.
+
+## [2.2.3] - 2026-12-10
+
+
+### Fixed
+- Each index store gets a lookup database of its own. The database folder was
+  keyed on the last 60 characters of the store's path, and a local package's
+  store ends in the same 60 characters in every clone and worktree of a
+  project (`…/.build/index-build/<triple>/debug/index/store`). Since 2.2.2
+  reuses a saved database, one clone's start took over another's: answers
+  stayed right (IndexStoreDB re-imports a unit whose write time differs), but
+  the clones evicted each other's database, losing the faster start, and the
+  database kept both clones' data. The folder is now keyed on a hash of the
+  store's full real path.
+
+## [2.2.2] - 2026-12-10
+
+
+### Changed
+- The server closes its index databases when it shuts down, so IndexStoreDB
+  saves them and the next start takes them over, importing only the units
+  that changed instead of rebuilding from the whole store. It never closed
+  them before, so every session paid a full build of each database. On the
+  audited project (Xcode's store and two package stores), a start went from
+  about 5–7 s to 0.8 s.
+
+## [2.2.1] - 2026-12-10
+
+
+### Fixed
+- One unit file that cannot be read no longer stops the index from answering.
+  A crash mid-write, or a unit Xcode removes between listing and reading,
+  made every query fail with `IndexStoreError error 1` until the file went
+  away. The reader now skips such a unit, names it on stderr, and answers from
+  the others.
+
+## [2.2.0] - 2026-12-10
+
+
+### Added
+- A local package's own index stores are read beside Xcode's. Its test targets
+  run only under `swift test`, so Xcode's store has no units for them, but the
+  package's `.build` holds stores that do: sourcekit-lsp's background index
+  and `swift build`'s. With a project root known (`projectPath`, or the
+  DerivedData folder's `WorkspacePath`), every such store is read, and the
+  unit rule runs across all of them, so one store's older unit never answers
+  beside another's current one. `status` names each store it read. On the
+  audited project (mrinaldhillon/ios-kit#53), every Swift file is now
+  covered, and `find_references` for `Field` and `Reading` gains the package
+  tests' uses (73 → 90 and 85 → 490 rows). A query costs about 0.1 s for
+  discovery and refresh. (#13)
+
+## [2.1.0] - 2026-12-10
+
+
+### Added
+- The index's blind spots are reported. A Swift file outside every target Xcode
+  builds (a local package's tests, run only by `swift test`) has no unit, so no
+  answer can include uses there, and nothing said so. `status` now lists those
+  files by directory (with `projectPath`, or the DerivedData folder's
+  `WorkspacePath`). An answer whose name also appears in one names those
+  files, `plan_rename` adds the `uses_outside_index` warning, and
+  `blast_radius` says its dependents and covering tests may be missing. On
+  the audited project (mrinaldhillon/ios-kit#53), `status` lists the 32
+  package test files the report counted, and `find_references` for `Reading`
+  names the 11 of them that mention it. (#12)
+
+## [2.0.1] - 2026-12-10
+
+
+### Fixed
+- Staleness is decided per file from the index's own unit dates. A file is
+  stale when it changed after the newest unit that answers for it, whoever
+  changed it, and stops being stale once Xcode writes a newer unit. Every
+  answer names the stale files it mentions, and `status` lists every stale
+  file instead of saying it makes no comparison. This replaces the session
+  edit list: the post-edit hook, the state file in `$TMPDIR`, its three-place
+  path contract and the session-start truncation are gone. A compaction no
+  longer forgets edits, a re-indexed file no longer stays flagged, and edits
+  made outside Claude Code count. (#10)
+- `plan_rename` no longer hands over unchecked ranges as green. A range is
+  red when its file is stale (`file_newer_than_unit`) or when the old name
+  does not stand at its line and column in the file as it is now
+  (`name_not_at_range`, compared as bytes; not judged for `init`, `deinit`,
+  `subscript`, `callAsFunction` or implicit occurrences). A plan sourcekit-lsp
+  did not check says so in its text, not only in its warnings.
+  `indexFreshness` reports `staleFiles`; `filesEditedThisSession`, `lastBuilt`
+  and the `session_edited` reason are gone. On the audited store, a rename of
+  `Hearing` went from 24 green ranges to 7 red: all 7 are `Self` references,
+  where a 7-byte rename over the 4-byte `Self` would have corrupted the line.
+  (#10)
+
+## [2.0.0] - 2026-12-10
+
+
+### Changed
+- **Breaking:** the supported floor is Xcode 27.3 (Swift 6.4, Swift 6
+  language mode) on macOS 27.3, Apple silicon only. The package moves to
+  `swift-tools-version` 6.4 and macOS 27.3; the release binary is arm64 only.
+  `xcindex-doctor` fails each unmet requirement by name, and `bin/run` refuses
+  an Intel Mac with a plain message before downloading anything.
+- CI and releases run on the maintainer's Mac. GitHub Actions is turned off for
+  this repository: macOS runners are costly and the hosted images lack Xcode
+  27.3. `make ci` (`scripts/ci.sh`) runs what the workflow ran: lint, hook and
+  release-script tests, a release build, the Swift tests, the canary coverage
+  check, and the TCA and swift-log fixtures at their pinned SHAs. `make
+  release` (`scripts/release.sh`) cuts a release from a fresh clone of origin's
+  `main`, so semantic-release sees only this fork's tags and the binary comes
+  from the released commit, and checks GitHub's digest of the uploaded binary.
+  The workflow and Dependabot's Actions config are removed.
+
+### Fixed
+- Answers come only from the units that match the sources as they stand. A
+  store keeps every unit it was given — one per platform variant and target,
+  older ones beside newer ones — and IndexStoreDB answered from all of them:
+  an edited file answered twice, once at stale lines; a definition could come
+  back at its stale line; a file that was moved away kept answering. Per main
+  file and module, every unit at least as new as the source now answers, else
+  the newest; none for a source that is gone. On the audited store
+  (mrinaldhillon/ios-kit#53), `find_references` for three types went from
+  129, 119 and 103 rows to 73, 85 and 64, with rows in missing files 27 → 0
+  and rows whose line lacks the name 88 → 0; files without a stale unit
+  answer exactly as before. (#11)
+- The server sees the store as it changes. It read the store once, at open,
+  and kept that view for the whole session, so units Xcode wrote later were
+  never seen; it now re-reads the units before a query when the store changed.
+  The index is also opened at launch (upstream `aba5286`), so the first query
+  does not wait for it. (#11)
+
+### Added
+- `scripts/xcindex-query.py` calls a binary's MCP tools from the terminal;
+  `--summary` counts the rows in missing files and the rows whose line lacks
+  the name. It is how a release and a branch build are compared on a real
+  store.
+
+## [1.3.3] - 2026-12-10
+
+### Fixed
+- The post-edit hook no longer sends a note on every Swift edit. v1.3.2 made
+  the hook run for the first time (before it, it read a variable Claude Code
+  never sets), and with it came a note per edit: 393 in one audited session
+  (mrinaldhillon/ios-kit#53). Answers that name an edited file already carry
+  the stale warning, so a recorded edit is now silent; the only note left is
+  the failure to record one. (#9)
+- The session-start note no longer says "Index is current" from a single
+  mtime comparison, names the tools `xcindex_*` (no tool has that prefix), or
+  prescribes a build in Xcode, which re-indexes edited files on its own while
+  the project is open. It states what the comparison shows, and that the index
+  has no entries for files outside the Xcode build, such as a local package's
+  tests. The doctor's text gets the same fixes. (#9)
+- The pre-grep note no longer promises "no false positives" or says Grep is
+  only for text searches: on the audited project a word search found uses the
+  index missed. `swift-refactor-specialist` confirms the name at each reported
+  line and ends a rename with a word search; `swift-find-references` says to
+  cross-check when every use matters. (#9)
+- A sourcekit-lsp client whose connection closed before the child was reaped
+  is evicted from the cache instead of being reused dead. (Upstream `dfaa53a`.)
+
+### Changed
+- The TCA coverage fixture is pinned to 1.26.2, which compiles under Swift 6.4
+  (Xcode 27); 1.25.5 does not. (Upstream `4d22de7`.)
+
+## [1.3.2] - 2026-11-30
+
+### Fixed
+- The post-edit and pre-grep hooks now read the JSON envelope Claude Code
+  sends on stdin, with the tool's arguments under `tool_input`. They read
+  `$CLAUDE_TOOL_INPUT` and top-level keys instead, which Claude Code does not
+  send, so in real sessions no edit was ever recorded for stale-tracking and
+  the Swift-grep nudge never fired; the tests fed the same wrong shape and
+  passed. post-edit's note is now emitted as `additionalContext`, the field
+  that reaches Claude. (Upstream `6ba330f`.)
+- session-start and `xcindex-doctor` search the parent directory one level
+  deep, not two, so a sibling repo's project (`~/dev/OtherApp/OtherApp.xcodeproj`)
+  is no longer adopted. When the project is found in the parent, the stale
+  scan covers the whole project root. (Upstream `6ba330f`.)
+- `runCommand` drains the child's stdout before waiting for exit and discards
+  stderr, so a child writing more than the ~64 KB pipe buffer can no longer
+  hang a request. (Upstream `5a2fa35`.)
+- DerivedData lookup resolves symlinks on both sides of the `WorkspacePath`
+  comparison, and a directory `projectPath` resolves to the `.xcworkspace` or
+  `.xcodeproj` inside it. session-start and the doctor discover the project
+  from the physical CWD, so index lookup and project discovery work through
+  a symlinked project directory, and the doctor now accepts a relative
+  `--project`. Not covered: session edit tracking still compares raw paths,
+  so under a symlinked project directory the per-file stale warnings may not
+  fire (unchanged by this release). (Ported from upstream `c19bc1d` onto the
+  fork's locator.)
+
+### Changed
+- `xcindex-doctor`'s freshness check runs the same single `find -newer` as the
+  session-start hook, against the same newest-write reference, and prunes
+  vendored trees. Measured on a project with SwiftPM checkouts under
+  `.build/`: 68 s → 1 s, and 9 false-stale files → 0, matching the hook.
+
+## [1.3.1] - 2026-10-30
+
+### Fixed
+- The four `swift-*` skills no longer carry their when-to-use guidance in
+  frontmatter. Claude Code appends `when_to_use` to a skill's description in
+  the skill listing, and a plugin's skill listing is in every session's
+  context, Swift project or not: `skillOverrides` does not apply to plugin
+  skills, and the `/skills` menu shows them locked by the plugin. Each skill
+  now describes itself in one sentence that keeps its trigger words, and the
+  guidance is the first section of the body, read when the skill is invoked;
+  nothing was deleted, only moved from always-on to on-invoke. The pre-grep
+  hook still names the four skills on a Swift grep. Measured with
+  `claude --plugin-dir . plugin details xcindex` on Claude Code 2.1.314:
+  always-on ~1,645 → ~480 tokens.
+
+## [1.3.0] - 2026-08-05
+
+### Added
+- `scripts/set-plugin-version.sh` refuses to move `plugin.json`'s version
+  backwards, failing the release instead. The version is the install cache key,
+  so a lower value is not cosmetic — every install already on the higher value
+  stops seeing updates, silently and permanently. Release `v1.2.2` did exactly
+  that, rewriting a manifest that read `1.2.3`: semantic-release baselines on
+  the tags visible to the release runner, and the `v2.x`/`v3.x` tags that a
+  contributor's local dry-run had ranked against existed only in that clone,
+  fetched from the parent repository by `gh repo clone`. A guarded release
+  fails loudly; an unguarded one leaves a dead update path.
+
+## [1.2.2] - 2026-08-05
+
+### Fixed
+- `.claude-plugin/plugin.json`'s `version` is now written by the release, not
+  by hand. Claude Code names an installed plugin's cache directory after that
+  field and `claude plugin update` re-copies only when it advertises something
+  newer, so the field is the install cache key. Hand-maintained, it drifted —
+  upstream shipped `1.1.0` at both v3.0.0 and v3.0.2, this fork sat at `1.2.3`
+  with a newest release of v1.2.1 — and the consequence was that a merged fix
+  and a published release still left every installed copy on the old binary,
+  because the advertised version never moved. `scripts/set-plugin-version.sh`
+  now runs in semantic-release's `prepare` step and `@semantic-release/git`
+  commits the result, so the manifest always matches the tag.
+- The release job accepts `workflow_dispatch` as well as `push`. The trigger
+  was previously reachable only by pushing to `main`, so a repository whose
+  fixes had already merged — the state this one was in, having merged five
+  commits while Actions was disabled — had no way to cut a release short of a
+  dummy commit.
+
+- Index freshness is read from the newest directory in the DataStore tree
+  instead of the store root's own mtime. The root is stamped when the store
+  is created and never again — the indexer writes into `v5/units` and
+  `v5/records`, bumping those — so both freshness signals were wrong for the
+  life of the store. `hooks/session-start.sh` counted every source file
+  touched since creation as "newer than the index", a standing false stale
+  alarm (measured: 111 files reported against an index rebuilt minutes
+  earlier), and `xcindex_status` reported a `Last updated:` days behind the
+  real one. Same store, after the fix: "Index is current … (last built
+  2026-08-05 07:21)" in place of "111 Swift file(s) newer … (last built
+  2026-08-02 10:29)".
+- `xcindex_status` no longer claims "index should be current" when no files
+  were edited this session. That list only ever tracked Claude Code edits,
+  and `hooks/session-start.sh` truncates it at every session start, so a cold
+  session always reported none regardless of the store's real age — the
+  reassurance was unconditional. It now says what the list does and points at
+  `Last updated:` for the actual comparison.
+
+## [1.2.3] - 2026-08-05
+
+### Fixed
+- `bin/xcindex-doctor` project auto-discovery no longer picks the
+  auto-generated `project.xcworkspace` nested inside a `*.xcodeproj`
+  bundle over a real root workspace (the exclusion
+  `hooks/session-start.sh` already applied). The embedded pick made
+  `project_name` resolve to `project`, so the DerivedData container
+  lookup could never match and the doctor reported a missing index
+  store despite a fresh one.
+
+## [1.2.2] - 2026-08-05
+
+### Fixed
+- `swift-refactor-specialist` gains the `status` tool (both install-mode
+  prefixes): without it the dispatched agent could not check index freshness
+  or self-resolve the store, forcing callers to pass resolution inputs in
+  every brief.
+
+## [1.2.1] - 2026-08-05
+
+### Fixed
+- `hooks/session-start.sh` and `bin/xcindex-doctor` call `/usr/bin/stat`
+  explicitly: a GNU coreutils `stat` earlier on PATH reads `-f` as
+  `--file-system` and corrupts both the human-readable index date and
+  the doctor's freshness epoch math.
+
 ### Added
 - `CHANGELOG.md`, `SECURITY.md`, and GitHub issue/PR templates for a
   healthier contributor experience.

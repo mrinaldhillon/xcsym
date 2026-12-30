@@ -165,10 +165,10 @@ struct CoverageHarnessTests {
     // MARK: - Harness
 
     @Test("canary.json recall + precision report; writes coverage-summary.json")
-    func runCoverageHarness() throws {
+    func runCoverageHarness() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
 
         let truthURL = Self.groundTruthURL()
         let truthData = try Data(contentsOf: truthURL)

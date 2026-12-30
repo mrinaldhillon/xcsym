@@ -13,7 +13,7 @@ import Testing
 ///     paths, synthesized symbols) exposed as the `{reason, message,
 ///     remediation}` triple
 ///   • summary counting
-///   • red-stale escalation for session-edited files
+///   • red-stale escalation for files changed after their unit
 ///   • JSON round-trip for the full plan shape
 ///
 /// LSP-reconciliation tier labels (green-verified, yellow-*) are
@@ -35,12 +35,12 @@ struct RenamePlannerTests {
     // MARK: - Happy path
 
     @Test("plan on fetchUser(id:) returns green-indexstore ranges with no refusal")
-    func happyPath() throws {
+    func happyPath() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
         let (usr, _) = try fetchUserUSR(querier)
 
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
         let plan = planner.plan(usr: usr, newName: "loadUser")
 
         #expect(plan.refusal == nil)
@@ -60,12 +60,12 @@ struct RenamePlannerTests {
     // MARK: - Kill switch
 
     @Test("kill switch returns disabled_by_env refusal and no ranges")
-    func killSwitch() throws {
+    func killSwitch() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
         let (usr, _) = try fetchUserUSR(querier)
 
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: true)
+        let planner = RenamePlanner(querier: querier, isDisabled: true)
         let plan = planner.plan(usr: usr, newName: "loadUser")
 
         let refusal = try #require(plan.refusal)
@@ -77,12 +77,12 @@ struct RenamePlannerTests {
     // MARK: - Identifier validation
 
     @Test("keyword newName is refused with invalid_identifier + remediation text")
-    func keywordNewName() throws {
+    func keywordNewName() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
         let (usr, _) = try fetchUserUSR(querier)
 
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
         let plan = planner.plan(usr: usr, newName: "class")
 
         let refusal = try #require(plan.refusal)
@@ -93,12 +93,12 @@ struct RenamePlannerTests {
     }
 
     @Test("empty newName is refused")
-    func emptyNewName() throws {
+    func emptyNewName() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
         let (usr, _) = try fetchUserUSR(querier)
 
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
         let plan = planner.plan(usr: usr, newName: "")
 
         let refusal = try #require(plan.refusal)
@@ -106,12 +106,12 @@ struct RenamePlannerTests {
     }
 
     @Test("newName starting with a digit is refused")
-    func leadingDigit() throws {
+    func leadingDigit() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
         let (usr, _) = try fetchUserUSR(querier)
 
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
         let plan = planner.plan(usr: usr, newName: "1fetchUser")
 
         let refusal = try #require(plan.refusal)
@@ -119,25 +119,37 @@ struct RenamePlannerTests {
     }
 
     @Test("newName with punctuation is refused")
-    func punctuationInIdentifier() throws {
+    func punctuationInIdentifier() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
         let (usr, _) = try fetchUserUSR(querier)
 
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
         let plan = planner.plan(usr: usr, newName: "fetch-user")
 
         let refusal = try #require(plan.refusal)
         #expect(refusal.reason == "invalid_identifier")
     }
 
+    @Test("a new name the parser does not take, or that is written with a mark, is refused", arguments: [
+        "_", "", "class", "repeat", "self", "Self", "Any", "nil", "init", "await", "a b", "1a", "x.y", "$x", "`class`"
+    ])
+    func refusedNames(name: String) {
+        #expect(IdentifierValidator.validate(name) != nil)
+    }
+
+    @Test("a new name the parser takes is accepted", arguments: ["café", "ünit", "async", "actor", "get", "any", "_x", "x1"])
+    func acceptedNames(name: String) {
+        #expect(IdentifierValidator.validate(name) == nil)
+    }
+
     @Test("leading underscore is allowed")
-    func leadingUnderscoreAllowed() throws {
+    func leadingUnderscoreAllowed() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
         let (usr, _) = try fetchUserUSR(querier)
 
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
         let plan = planner.plan(usr: usr, newName: "_fetchUser")
 
         #expect(plan.refusal == nil)
@@ -162,7 +174,7 @@ struct RenamePlannerTests {
             roles: ["definition"]
         ))
 
-        let planner = RenamePlanner(querier: stub, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: stub, isDisabled: false)
         let plan = planner.plan(usr: "s:10Foundation3URLV", newName: "Address")
 
         let refusal = try? #require(plan.refusal)
@@ -188,7 +200,7 @@ struct RenamePlannerTests {
             roles: ["definition"]
         ))
 
-        let planner = RenamePlanner(querier: stub, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: stub, isDisabled: false)
         let plan = planner.plan(usr: "s:7MyApp4FooV", newName: "Bar")
 
         let refusal = try? #require(plan.refusal)
@@ -199,11 +211,11 @@ struct RenamePlannerTests {
     // MARK: - Unknown USR
 
     @Test("unknown USR returns a usr_not_found refusal with empty ranges")
-    func unknownUSR() throws {
+    func unknownUSR() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
         let plan = planner.plan(usr: "c:@S@NotARealSymbol", newName: "renamed")
 
         let refusal = try #require(plan.refusal)
@@ -211,24 +223,24 @@ struct RenamePlannerTests {
         #expect(plan.ranges.isEmpty)
     }
 
-    // MARK: - Session-edited files → red-stale
+    // MARK: - Files changed after their unit → red-stale
 
-    @Test("session-edited file escalates every range in it to red-stale with session_edited reason")
-    func sessionEditedEscalatesToRedStale() throws {
+    @Test("a file changed after its unit escalates every range in it to red-stale with file_newer_than_unit")
+    func staleFileEscalatesToRedStale() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
         let (usr, defPath) = try fetchUserUSR(querier)
 
-        // Mark the def's file as edited this session.
-        let planner = RenamePlanner(querier: querier, editedFiles: [defPath], isDisabled: false)
+        // Report the def's file as changed after its unit.
+        let planner = RenamePlanner(querier: querier, isStale: { $0 == defPath }, isDisabled: false)
         let plan = planner.plan(usr: usr, newName: "loadUser")
 
         #expect(plan.refusal == nil)
         let rangesInDefFile = plan.ranges.filter { $0.path == defPath }
         #expect(!rangesInDefFile.isEmpty, "expected at least one range in \(defPath)")
         for range in rangesInDefFile {
-            #expect(range.tier == .redStale, "expected red-stale in edited file, got \(range.tier)")
-            #expect(range.reasons.contains(.sessionEdited))
+            #expect(range.tier == .redStale, "expected red-stale in a stale file, got \(range.tier)")
+            #expect(range.reasons.contains(.fileNewerThanUnit))
         }
 
         // Ranges in other files remain green-indexstore.
@@ -245,9 +257,9 @@ struct RenamePlannerTests {
     // MARK: - Role → reason mapping
 
     @Test("override occurrences carry the override reason")
-    func overrideReason() throws {
+    func overrideReason() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         // AppDelegate.setUp has a subclass override in the canary.
         let all = querier.findRefs(symbolName: "setUp()")
@@ -255,7 +267,7 @@ struct RenamePlannerTests {
             all.first { $0.roles.contains("definition") && !$0.roles.contains("overrideOf") }
         )
 
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
         let plan = planner.plan(usr: base.usr, newName: "setupApp")
 
         #expect(plan.refusal == nil)
@@ -272,9 +284,9 @@ struct RenamePlannerTests {
     }
 
     @Test("protocol requirement rename tags the witness with conformance_witness")
-    func witnessReason() throws {
+    func witnessReason() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         // AuthManager.authenticate(user:) is a protocol requirement;
         // DefaultAuthManager.authenticate(user:) is the witness.
@@ -283,7 +295,7 @@ struct RenamePlannerTests {
             all.first { $0.roles.contains("definition") && $0.path.hasSuffix("AuthManager.swift") && !$0.roles.contains("overrideOf") }
         )
 
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
         let plan = planner.plan(usr: requirement.usr, newName: "authorize")
 
         #expect(plan.refusal == nil)
@@ -294,9 +306,9 @@ struct RenamePlannerTests {
     }
 
     @Test("extension header rename of the extended type tags extension_member")
-    func extensionMemberReason() throws {
+    func extensionMemberReason() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         // DefaultAuthManager has an extension in AuthManager.swift.
         let all = querier.findRefs(symbolName: "DefaultAuthManager")
@@ -304,7 +316,7 @@ struct RenamePlannerTests {
             all.first { $0.roles.contains("definition") && !$0.roles.contains("extendedBy") }
         )
 
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
         let plan = planner.plan(usr: classDef.usr, newName: "FallbackAuthManager")
 
         #expect(plan.refusal == nil)
@@ -315,12 +327,12 @@ struct RenamePlannerTests {
     // MARK: - JSON round-trip
 
     @Test("plan JSON round-trips through Codable with snake_case tier and reason codes")
-    func jsonRoundTrip() throws {
+    func jsonRoundTrip() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
         let (usr, _) = try fetchUserUSR(querier)
 
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
         let plan = planner.plan(usr: usr, newName: "loadUser")
 
         let encoder = JSONEncoder()
@@ -485,16 +497,25 @@ struct RenamePlannerTests {
         #expect(merged.ranges[0].tier == .greenIndexstore)
     }
 
+    @Test("reconcile: a range whose name was not read stays yellow even if LSP agrees")
+    func reconcileUncheckedStaysYellow() {
+        let unchecked = range(path: "/tmp/A.swift", line: 3, col: 5, tier: .yellowDisagreement, reasons: [.directReference, .nameNotChecked])
+        let merged = RenamePlanner.reconcile(Self.makePlan(ranges: [unchecked]), with: [
+            LSPRefLocation(path: "/tmp/A.swift", line: 2, character: 4, endLine: 2, endCharacter: 15)
+        ])
+        #expect(merged.ranges.map(\.tier) == [.yellowDisagreement])
+    }
+
     @Test("reconcile: red-stale ranges stay red-stale even if LSP agrees")
     func reconcileRedStaleStays() {
         let plan = Self.makePlan(ranges: [
-            range(path: "/Users/x/App/A.swift", line: 10, col: 7, tier: .redStale, reasons: [.directReference, .sessionEdited])
+            range(path: "/Users/x/App/A.swift", line: 10, col: 7, tier: .redStale, reasons: [.directReference, .fileNewerThanUnit])
         ])
         let lsp = [
             LSPRefLocation(path: "/Users/x/App/A.swift", line: 9, character: 6, endLine: 9, endCharacter: 17)
         ]
         let merged = RenamePlanner.reconcile(plan, with: lsp)
-        #expect(merged.ranges[0].tier == .redStale, "session-edited ranges stay red-stale regardless of LSP agreement")
+        #expect(merged.ranges[0].tier == .redStale, "red-stale ranges stay red-stale regardless of LSP agreement")
     }
 
     // MARK: - Reconciliation test helpers
@@ -515,7 +536,7 @@ struct RenamePlannerTests {
             oldName: "UserService",
             newName: "AccountService",
             generatedAt: "2026-04-20T00:00:00Z",
-            indexFreshness: IndexFreshness(lastBuilt: nil, filesEditedThisSession: 0),
+            indexFreshness: IndexFreshness(staleFiles: 0),
             ranges: ranges,
             summary: PlanSummary.counting(ranges),
             refusal: nil,
@@ -554,8 +575,36 @@ private struct StubBackend: RenamePlannerQueryBackend {
         []
     }
 
+    func findOverridden(usr _: String) -> [SymbolResult] {
+        []
+    }
+
+    func memberwiseCalls(ofProperty _: String) -> [SymbolOccurrence] {
+        []
+    }
+
+    func macroCompanions(ofProperty _: String) -> [String] {
+        []
+    }
+
+    func codingCounterparts(of _: String) -> [String] {
+        []
+    }
+
+    func nameIsStored(usr _: String) -> Bool {
+        false
+    }
+
     func occurrences(ofUSR _: String, roles _: SymbolRole) -> [SymbolOccurrence] {
         []
+    }
+
+    func isCodingKeyOfCase(usr _: String) -> Bool {
+        false
+    }
+
+    func writtenColumn(of occurrence: SymbolOccurrence, sources _: SourceLines) -> Int? {
+        occurrence.location.utf8Column
     }
 }
 

@@ -13,7 +13,7 @@ Thanks for contributing to xcindex!
 
 <!-- What does this change and why? 1-3 sentences. -->
 
-## Linked issues / discussions
+## Linked issues
 
 <!-- "Closes #123" or "Refs #123" if applicable. -->
 
@@ -29,8 +29,8 @@ Thanks for contributing to xcindex!
 
 - [ ] Conventional Commits-compatible PR title.
 - [ ] Tests added/updated if behavior changed.
-- [ ] `make build` passes locally.
-- [ ] `make test` passes locally.
+- [ ] `make ci` passes locally; its step summary is pasted below.
+  (GitHub Actions is off for this repository: CI runs on your Mac.)
 - [ ] `CHANGELOG.md`'s `[Unreleased]` section updated if user-visible.
 - [ ] Docs updated (`README.md`, `CLAUDE.md`, or `docs/`) if applicable.
 - [ ] No new telemetry, analytics, or remote pings added (this plugin is local-only by design).

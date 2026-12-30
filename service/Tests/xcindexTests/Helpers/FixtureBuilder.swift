@@ -50,6 +50,55 @@ enum FixtureBuilder {
         )
     }
 
+    /// Where tests put scratch folders: `XCINDEX_TEST_TMP` when set (the test
+    /// runner, scripts/swift-test.sh, points it at a folder it removes after the
+    /// run), else the per-user temporary folder. External fixtures' build caches
+    /// stay in the latter, to be reused across runs.
+    static var temporaryRoot: URL {
+        URL(fileURLWithPath: ProcessInfo.processInfo.environment["XCINDEX_TEST_TMP"]
+            .flatMap { $0.isEmpty ? nil : $0 } ?? NSTemporaryDirectory())
+    }
+
+    /// A private copy of the canary package in a temporary directory, for
+    /// tests that edit and rebuild sources. Building the committed fixture
+    /// in place would change it under the suites that share it.
+    ///
+    /// Build output (`.build`, `.swiftpm`) is not copied: sourcekit-lsp, started
+    /// on the committed fixture by other suites, indexes into its `.build`
+    /// while tests run in parallel, and copying a file it is writing fails.
+    static func copyCanaryPackage() throws -> URL {
+        let fm = FileManager.default
+        let copy = temporaryRoot
+            .appendingPathComponent("xcindex-canary-\(UUID().uuidString)")
+        try fm.createDirectory(at: copy, withIntermediateDirectories: true)
+        for entry in try fm.contentsOfDirectory(atPath: canaryAppDir.path) where ![".build", ".swiftpm"].contains(entry) {
+            try fm.copyItem(at: canaryAppDir.appendingPathComponent(entry), to: copy.appendingPathComponent(entry))
+        }
+        return copy
+    }
+
+    /// Copy every unit and record file of the store at `source` that the store
+    /// at `destination` lacks, leaving one store that holds both builds: the
+    /// shape of an Xcode store that kept an older unit of an edited file.
+    static func mergeStore(_ source: String, into destination: String) throws {
+        let fm = FileManager.default
+        let from = (source as NSString).appendingPathComponent("v5")
+        let into = (destination as NSString).appendingPathComponent("v5")
+        // Relative subpaths: an enumerator's URLs come back with /private
+        // prefixed under $TMPDIR, which breaks prefix arithmetic on paths.
+        for relative in try fm.subpathsOfDirectory(atPath: from) {
+            let item = (from as NSString).appendingPathComponent(relative)
+            let target = (into as NSString).appendingPathComponent(relative)
+            var isDirectory: ObjCBool = false
+            fm.fileExists(atPath: item, isDirectory: &isDirectory)
+            if isDirectory.boolValue {
+                try fm.createDirectory(atPath: target, withIntermediateDirectories: true)
+            } else if !fm.fileExists(atPath: target) {
+                try fm.copyItem(atPath: item, toPath: target)
+            }
+        }
+    }
+
     /// Build an arbitrary SPM package and return the resulting
     /// IndexStore. Used by external-fixture tests (TCA, swift-log) that
     /// share canary's build pipeline but target a different package root.
@@ -62,10 +111,19 @@ enum FixtureBuilder {
     ///   - reuseScratch: Reuse this scratch root between test runs
     ///     (persists the SwiftPM cache across invocations). Pass `nil`
     ///     for a fresh throwaway dir per call.
+    ///   - triple: Build for this target triple instead of the host's (for
+    ///     example `arm64-apple-ios27.3-simulator`). A second platform gives a
+    ///     source file a second unit, as a simulator or device variant does in
+    ///     an Xcode store.
+    ///   - sdk: The `xcrun` SDK name the triple needs (`iphonesimulator`).
+    ///   - buildTests: Also build (and so index) the package's test targets.
     static func buildSPMIndex(
         packagePath: URL,
         sourceDir: URL,
-        reuseScratch: URL?
+        reuseScratch: URL?,
+        triple: String? = nil,
+        sdk: String? = nil,
+        buildTests: Bool = false
     ) throws -> BuiltIndex {
         let scratch: URL
         if let reuseScratch {
@@ -74,7 +132,7 @@ enum FixtureBuilder {
             )
             scratch = reuseScratch
         } else {
-            scratch = URL(fileURLWithPath: NSTemporaryDirectory())
+            scratch = temporaryRoot
                 .appendingPathComponent("xcindex-fixture-\(UUID().uuidString)")
             try FileManager.default.createDirectory(
                 at: scratch, withIntermediateDirectories: true
@@ -84,14 +142,15 @@ enum FixtureBuilder {
         let swift = try resolveSwift()
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: swift)
-        proc.arguments = [
+        proc.arguments = try [
             "build",
             "--package-path", packagePath.path,
             "--scratch-path", scratch.path,
             "-c", "debug",
             // Swift 6.4's swiftbuild backend skips indexing unless asked.
             "--enable-index-store"
-        ]
+        ] + (triple.map { ["--triple", $0] } ?? []) + (sdk.map { try ["--sdk", sdkPath($0)] } ?? [])
+            + (buildTests ? ["--build-tests"] : [])
 
         // Drain stdout/stderr concurrently. Without this, big builds
         // (TCA with macro deps) overflow the 16KB pipe buffer and
@@ -223,9 +282,15 @@ enum FixtureBuilder {
 
     private static func locateIndexStore(in scratch: URL) throws -> String {
         let fm = FileManager.default
-        let swiftbuild = scratch.appendingPathComponent("out/Products/Debug/index/store")
-        if fm.fileExists(atPath: swiftbuild.path) {
-            return swiftbuild.path
+        // swiftbuild writes the store under the configuration's products
+        // folder: Debug for the host, Debug-<platform> for another platform.
+        let products = scratch.appendingPathComponent("out/Products")
+        for configuration in (try? fm.contentsOfDirectory(atPath: products.path))?.sorted() ?? []
+            where configuration.hasPrefix("Debug") {
+            let store = products.appendingPathComponent("\(configuration)/index/store")
+            if fm.fileExists(atPath: store.path) {
+                return store.path
+            }
         }
         let triples = try fm.contentsOfDirectory(
             at: scratch,
@@ -240,6 +305,13 @@ enum FixtureBuilder {
             }
         }
         throw FixtureError.indexStoreNotFound(scratch.path)
+    }
+
+    private static func sdkPath(_ name: String) throws -> String {
+        guard let out = runCommand("/usr/bin/xcrun", args: ["--sdk", name, "--show-sdk-path"]),
+              case let path = out.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty
+        else { throw FixtureError.sdkNotFound(name) }
+        return path
     }
 
     private static func resolveSwift() throws -> String {
@@ -259,6 +331,7 @@ enum FixtureBuilder {
         case swiftNotFound
         case swiftBuildFailed(status: Int32, stderr: String, stdout: String)
         case indexStoreNotFound(String)
+        case sdkNotFound(String)
 
         var description: String {
             switch self {
@@ -272,6 +345,8 @@ enum FixtureBuilder {
                 """
             case .indexStoreNotFound(let scratch):
                 return "No index store found under \(scratch). SwiftPM did not emit an index."
+            case .sdkNotFound(let name):
+                return "xcrun found no \(name) SDK."
             }
         }
     }

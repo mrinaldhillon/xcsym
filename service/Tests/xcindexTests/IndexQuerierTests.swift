@@ -15,9 +15,9 @@ struct IndexQuerierTests {
     // MARK: - findSymbol
 
     @Test("findSymbol returns a class symbol with kind and language")
-    func findSymbolClass() throws {
+    func findSymbolClass() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         let results = querier.findSymbol(symbolName: "UserService")
         #expect(!results.isEmpty, "expected at least one UserService symbol")
@@ -31,13 +31,11 @@ struct IndexQuerierTests {
     // MARK: - findRefs
 
     @Test("findRefs resolves name → USRs → all occurrences")
-    func findRefsReturnsCallSites() throws {
+    func findRefsReturnsCallSites() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
-        // IndexStoreDB stores Swift method names with their argument
-        // labels baked in ("fetchUser(id:)"), so an exact-name query
-        // needs the full signature.
+        // The full name, labels included; BareNameTests asks by the bare one.
         let refs = querier.findRefs(symbolName: "fetchUser(id:)")
 
         // There's a definition in UserService.swift and calls in
@@ -57,9 +55,9 @@ struct IndexQuerierTests {
     // MARK: - findDefinition
 
     @Test("findDefinition returns the canonical definition site for a USR")
-    func findDefinitionForUSR() throws {
+    func findDefinitionForUSR() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         let candidates = querier.findSymbol(symbolName: "UserService")
         let classUSR = try #require(candidates.first { $0.kind == "class" }?.usr)
@@ -74,9 +72,9 @@ struct IndexQuerierTests {
     // MARK: - findOverrides
 
     @Test("findOverrides returns subclass implementations")
-    func findOverridesForSetUp() throws {
+    func findOverridesForSetUp() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         // Swift method names are stored with their argument labels:
         // `setUp()` rather than `setUp`. Use the full form.
@@ -100,9 +98,9 @@ struct IndexQuerierTests {
     // MARK: - findConformances
 
     @Test("findConformances returns types that conform to a protocol")
-    func findConformancesForAuthManager() throws {
+    func findConformancesForAuthManager() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         let candidates = querier.findSymbol(symbolName: "AuthManager")
         let protoUSR = try #require(candidates.first { $0.kind == "protocol" }?.usr)
@@ -115,10 +113,48 @@ struct IndexQuerierTests {
 
     // MARK: - blastRadius
 
+    @Test("blastRadius finds tests by what a file holds, and by its name as before")
+    func coveringTests() async throws {
+        let root = FixtureBuilder.temporaryRoot.appendingPathComponent("xcindex-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = [
+            "Package.swift": """
+            // swift-tools-version: 6.0
+            import PackageDescription
+            let package = Package(name: "Lib", platforms: [.macOS(.v15)], targets: [
+                .target(name: "Lib"), .testTarget(name: "LibTests", dependencies: ["Lib"])
+            ])
+
+            """,
+            "Sources/Lib/Used.swift": "public func used() -> Int { 1 }\n",
+            "Sources/Lib/LatestTestament.swift": "func latest() -> Int { used() }\n",
+            "Tests/LibTests/Checks.swift": "import Lib\nimport Testing\n@Test func one() { #expect(used() == 1) }\n",
+            "Tests/LibTests/Old.swift": """
+            import Lib
+            import XCTest
+            final class Old: XCTestCase { func testOne() { XCTAssertEqual(used(), 1) } }
+
+            """,
+            "Tests/LibTests/Support.swift": "import Lib\n// @Test\nfunc help() -> Int { used() }\n"
+        ]
+        for (path, text) in files {
+            let file = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+        }
+        let built = try FixtureBuilder.buildSPMIndex(packagePath: root, sourceDir: root, reuseScratch: nil, buildTests: true)
+        let querier = try await IndexQuerier.open(storePath: built.storePath)
+        let used = try #require(querier.findSymbol(symbolName: "used").first?.definitionPath)
+        let radius = querier.blastRadius(filePath: used)
+        func names(_ paths: [String]) -> [String] { paths.map { ($0 as NSString).lastPathComponent }.sorted() }
+        #expect(names(radius.affectedFiles) == ["Checks.swift", "LatestTestament.swift", "Old.swift", "Support.swift"])
+        #expect(names(radius.coveringTests) == ["Checks.swift", "LatestTestament.swift", "Old.swift"])
+    }
+
     @Test("blastRadius for UserService.swift surfaces dependents + tests")
-    func blastRadiusIncludesDependents() throws {
+    func blastRadiusIncludesDependents() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         let result = querier.blastRadius(
             filePath: fixture.sourcePath("UserService.swift")
@@ -135,9 +171,9 @@ struct IndexQuerierTests {
     // MARK: - status
 
     @Test("status returns an mtime summary string for an existing store")
-    func statusSummarizesExistingStore() throws {
+    func statusSummarizesExistingStore() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         let status = querier.status(storePath: fixture.storePath)
         #expect(status.indexStorePath == fixture.storePath)

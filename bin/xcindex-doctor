@@ -63,6 +63,29 @@ section() { echo; echo "== $1 =="; }
 
 # -------- checks ------------------------------------------------------------
 
+# at_least <version> <floor>: true when version >= floor (dotted numbers).
+at_least() {
+    [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" == "$2" ]]
+}
+
+MIN_VERSION="27.3"
+
+section "Platform"
+
+arch=$(uname -m)
+if [[ "$arch" == arm64 ]]; then
+    pass "Apple silicon ($arch)"
+else
+    fail "This Mac is $arch." "xcindex supports Apple silicon only; its binary is arm64."
+fi
+
+macos=$(sw_vers -productVersion 2>/dev/null || echo unknown)
+if at_least "$macos" "$MIN_VERSION"; then
+    pass "macOS $macos"
+else
+    fail "macOS $macos." "xcindex needs macOS $MIN_VERSION or later."
+fi
+
 section "Xcode"
 
 if ! command -v xcode-select >/dev/null 2>&1; then
@@ -77,7 +100,13 @@ fi
 
 if command -v xcodebuild >/dev/null 2>&1; then
     xb_version=$(xcodebuild -version 2>/dev/null | head -1)
-    pass "$xb_version"
+    xb_number=$(printf '%s' "$xb_version" | awk '{print $2}')
+    if [[ -n "$xb_number" ]] && at_least "$xb_number" "$MIN_VERSION"; then
+        pass "$xb_version"
+    else
+        fail "${xb_version:-Xcode version unknown}." \
+             "xcindex needs Xcode $MIN_VERSION or later: install it and run sudo xcode-select -s /Applications/Xcode.app"
+    fi
 else
     fail "xcodebuild not on PATH." "Install Xcode command line tools: xcode-select --install"
 fi
@@ -188,9 +217,14 @@ section "Xcode project"
 if [[ -z "$PROJECT" ]]; then
     # Mirrors hooks/session-start.sh#find_project: CWD two levels deep, the
     # parent one level (a sibling repo's project is not ours), prefer
-    # .xcworkspace, skip the workspace nested inside every .xcodeproj.
-    for d in "$(pwd)" "$(dirname "$(pwd)")"; do
-        if [[ "$d" == "$(pwd)" ]]; then depth=2; else depth=1; fi
+    # .xcworkspace. Exclude the auto-generated workspace nested inside a
+    # *.xcodeproj: find emits it in traversal order, so it can shadow a real
+    # root workspace that sorts later — and its basename ("project") then
+    # poisons the DerivedData container lookup below.
+    # Physical CWD: find does not descend into a symlinked starting point.
+    here=$(pwd -P)
+    for d in "$here" "$(dirname "$here")"; do
+        if [[ "$d" == "$here" ]]; then depth=2; else depth=1; fi
         for ext in xcworkspace xcodeproj; do
             found=$(find "$d" -maxdepth "$depth" -name "*.$ext" ! -path "*/Pods/*" ! -path "*/.git/*" ! -path "*.xcodeproj/*" 2>/dev/null | head -1)
             if [[ -n "$found" ]]; then
@@ -215,15 +249,76 @@ pass "Project: $PROJECT"
 section "Index store"
 
 project_name=$(basename "$PROJECT" | sed 's/\.[^.]*$//')
-dd_base="$HOME/Library/Developer/Xcode/DerivedData"
-custom=$(defaults read com.apple.dt.Xcode IDECustomDerivedDataLocation 2>/dev/null || true)
-[[ -n "$custom" ]] && dd_base="$custom"
 
-dd_dir=$(ls -dt "${dd_base}/${project_name}-"* 2>/dev/null | head -1)
+# physical <path>: resolve symlinks in the directory part (and make a relative
+# --project absolute). Xcode records real, absolute paths in info.plist, so
+# both sides of the WorkspacePath comparison below go through this. Mirrors
+# hooks/session-start.sh#physical.
+physical() {
+    local dir
+    if dir=$(cd -P "$(dirname "$1")" 2>/dev/null && pwd -P); then
+        printf '%s/%s' "${dir%/}" "$(basename "$1")"
+    else
+        printf '%s' "$1"
+    fi
+}
+project_real=$(physical "$PROJECT")
+dd_default_base="$HOME/Library/Developer/Xcode/DerivedData"
+custom=$(defaults read com.apple.dt.Xcode IDECustomDerivedDataLocation 2>/dev/null || true)
+dd_custom_base=""
+if [[ -n "$custom" ]]; then
+    if [[ "$custom" = /* ]]; then
+        dd_custom_base="$custom"
+    else
+        # Relative custom locations resolve against the project's directory.
+        dd_custom_base="$(dirname "$PROJECT")/$custom"
+    fi
+fi
+
+dd_candidates=$(
+    ls -dt \
+        ${dd_custom_base:+"${dd_custom_base}/${project_name}" "${dd_custom_base}/${project_name}-"*} \
+        "${dd_default_base}/${project_name}" "${dd_default_base}/${project_name}-"* \
+        2>/dev/null
+) || true
+
+dd_dir=""
+dd_fallback=""
+dd_mismatched=()
+
+while IFS= read -r c; do
+    [[ -z "$c" ]] && continue
+    [[ -d "$c/Index.noindex/DataStore" ]] || continue
+
+    ws=$(plutil -extract WorkspacePath raw -o - "$c/info.plist" 2>/dev/null || true)
+
+    if [[ -z "$ws" ]]; then
+        [[ -z "$dd_fallback" ]] && dd_fallback="$c"
+        continue
+    fi
+
+    ws_stripped=$(physical "${ws%/project.xcworkspace}")
+
+    if [[ "$ws_stripped" == "$project_real" || "$(physical "$ws")" == "$project_real" ]]; then
+        dd_dir="$c"
+        break
+    fi
+
+    dd_mismatched+=("$c ($ws)")
+done <<< "$dd_candidates"
 
 if [[ -z "$dd_dir" ]]; then
-    fail "No DerivedData folder for '$project_name' under $dd_base." \
-         "Open the project in Xcode and build it at least once (Cmd+B)."
+    dd_dir="$dd_fallback"
+fi
+
+if [[ -z "$dd_dir" ]]; then
+    if (( ${#dd_mismatched[@]} > 0 )); then
+        fail "No DerivedData container for '$project_name' matches workspace '$PROJECT'." \
+             "Mismatched candidate(s): ${dd_mismatched[*]}."
+    else
+        fail "No DerivedData folder for '$project_name' under $dd_default_base${dd_custom_base:+ or $dd_custom_base}." \
+             "Open the project in Xcode and build it at least once (Cmd+B)."
+    fi
     echo
     echo "Some checks failed; see above."
     exit 1
@@ -238,7 +333,23 @@ if [[ ! -d "$index_store" ]]; then
     exit 1
 fi
 
-index_mtime_human=$(stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$index_store" 2>/dev/null || echo "unknown")
+# The DataStore root's mtime is stamped when the store is created and never
+# updated: the indexer writes unit and record files into v5/units and
+# v5/records, bumping *those* directories. Reading the root reports the store's
+# birthday as its last build, so the freshness check below failed on every
+# active repo forever. Use the newest directory in the tree as the reference —
+# `-nt` is a bash mtime comparison, so this costs no fork and is neutral
+# between the GNU and BSD `stat` flavours. Same reference as
+# hooks/session-start.sh, deliberately: the two must never disagree.
+fresh_ref="$index_store"
+while IFS= read -r d; do
+    [[ -n "$d" ]] || continue
+    [[ "$d" -nt "$fresh_ref" ]] && fresh_ref="$d"
+done < <(find "$index_store" -type d 2>/dev/null)
+
+# /usr/bin/stat explicitly: a GNU coreutils `stat` earlier on PATH reads
+# `-f` as --file-system and prints filesystem stats instead of the date.
+index_mtime_human=$(/usr/bin/stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$fresh_ref" 2>/dev/null || echo "unknown")
 pass "Index store: $index_store"
 pass "Last indexed: $index_mtime_human"
 
@@ -246,27 +357,27 @@ pass "Last indexed: $index_mtime_human"
 
 section "Freshness"
 
-index_epoch=$(stat -f "%m" "$index_store" 2>/dev/null || echo 0)
 project_dir=$(dirname "$PROJECT")
-stale=0
-# Pre-flight the traversal so a vanished/denied path fails loudly
-# rather than silently reporting 0 stale files. The main loop below
-# still redirects errors to /dev/null so mid-traversal transients
-# (file deleted between readdir + stat) don't spam the terminal.
-if ! find "$project_dir" -name "*.swift" -not -path "*/.git/*" -not -path "*/DerivedData/*" -print0 >/dev/null 2>&1; then
+# Same scan as hooks/session-start.sh, against the same $fresh_ref: find
+# compares mtimes itself (a stat fork per file took ~2 min on a 43k-file repo)
+# and vendored trees are pruned, since an Xcode build would not refresh them.
+# A non-zero find exit (vanished or denied path) fails loudly rather than
+# reporting a partial count as fresh.
+if ! stale_list=$(find "$project_dir" \
+        \( -name .git -o -name .build -o -name Pods -o -name node_modules \
+           -o -name DerivedData \) -prune -o \
+        -type f -name "*.swift" -newer "$fresh_ref" -print 2>/dev/null); then
     fail "find traversal of $project_dir failed." \
          "Check permissions and retry; freshness results may be incomplete."
 else
-    while IFS= read -r -d '' f; do
-        file_epoch=$(stat -f "%m" "$f" 2>/dev/null || echo 0)
-        (( file_epoch > index_epoch )) && stale=$((stale + 1))
-    done < <(find "$project_dir" -name "*.swift" -not -path "*/.git/*" -not -path "*/DerivedData/*" -print0 2>/dev/null)
+    stale=0
+    [[ -n "$stale_list" ]] && stale=$(printf '%s\n' "$stale_list" | wc -l | tr -d ' ')
 
     if (( stale == 0 )); then
         pass "No Swift files newer than the index."
     else
         fail "$stale Swift file(s) newer than the index." \
-             "Build the project in Xcode to refresh, or expect stale results from xcindex_* queries."
+             "Xcode re-indexes them on its own while the project is open (or on a build); until then the xcindex MCP tools may show their old lines."
     fi
 fi
 
@@ -334,7 +445,7 @@ fi
 
 echo
 if [[ $EXIT -eq 0 ]]; then
-    echo "$(green 'All checks passed.') You're ready to use xcindex_* tools in Claude Code."
+    echo "$(green 'All checks passed.') The xcindex MCP tools are ready to use in Claude Code."
 else
     echo "$(red 'Some checks failed.') See remediation hints above."
 fi

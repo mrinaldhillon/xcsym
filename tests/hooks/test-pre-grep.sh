@@ -13,7 +13,7 @@
 #      the Grep arguments under `tool_input`.
 #   4. Malformed/empty input is a silent no-op, and the hook always exits 0 so
 #      the Grep is never blocked.
-#   5. The .h asymmetry with post-edit.sh: .h is NOT a pre-grep signal (only
+#   5. .h is NOT a pre-grep signal (only
 #      .swift/.m/.mm are), so a header-file grep is not nudged.
 #
 # Self-contained and deterministic: no filesystem or env state is read beyond
@@ -79,6 +79,25 @@ assert_nudged 'glob *.m (ObjC) triggers the nudge'
 run_env '{"pattern":"foo","glob":"*.mm"}'
 assert_nudged 'glob *.mm (ObjC++) triggers the nudge'
 
+# ── The nudge states the index's limits ──────────────────────────────────────
+# The index has no entries for files outside the Xcode build (a local package's
+# tests), so a word search still finds uses it misses (#9). The nudge must not
+# promise "no false positives" or send Claude away from a word search.
+run_env '{"pattern":"foo","glob":"*.swift"}'
+ctx=$(printf '%s' "$output" | plutil -extract hookSpecificOutput.additionalContext raw -o - - 2>/dev/null) \
+    || fail "nudge text: output is not valid JSON: '$output'"
+case "$ctx" in
+    *"no false positives"*|*"Continue with Grep only"*) fail "nudge text overclaims the index: '$ctx'" ;;
+esac
+case "$ctx" in
+    *"before a rename, a deletion or a signature change, also word-search the name"*) ;;
+    *) fail "nudge text: expected the rule for when a word search is also needed, got: '$ctx'" ;;
+esac
+case "$ctx" in
+    *"local package's tests"*) fail "nudge text: still says a local package's tests are not indexed: '$ctx'" ;;
+esac
+ok 'the nudge states when a word search is also needed and does not overclaim'
+
 # ── No Swift signal → silent ─────────────────────────────────────────────────
 run_env '{"pattern":"TODO"}'
 assert_silent 'free-text grep (pattern only) stays silent'
@@ -86,7 +105,7 @@ assert_silent 'free-text grep (pattern only) stays silent'
 run_env '{"pattern":"foo","glob":"*.ts"}'
 assert_silent 'a non-Swift glob stays silent'
 
-# ── .h asymmetry: post-edit tracks .h, pre-grep does NOT nudge on it ─────────
+# ── .h is not a pre-grep signal ───────────────────────────────────────────────
 run_env '{"pattern":"foo","glob":"*.h"}'
 assert_silent 'a *.h glob is NOT a pre-grep signal (matches the documented set)'
 

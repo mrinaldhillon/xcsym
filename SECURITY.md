@@ -3,16 +3,17 @@
 ## Supported versions
 
 Only the latest released version of `xcindex` receives fixes. Check
-the [releases page](https://github.com/drewalth/claude-xcindex/releases)
+the [releases page](https://github.com/mrinaldhillon/claude-xcindex/releases)
 for the current version.
 
 ## Reporting a vulnerability
 
-Please **do not open a public GitHub issue** for security reports.
+Please **do not put the details of a security report in a public GitHub issue**.
 
-Prefer [GitHub's private vulnerability reporting](https://github.com/drewalth/claude-xcindex/security/advisories/new)
-for this repository. If that's unavailable to you, email
-`andrew.althage@gmail.com` with a description and reproduction steps.
+Prefer [GitHub's private vulnerability reporting](https://github.com/mrinaldhillon/claude-xcindex/security/advisories/new)
+for this repository. If that's unavailable to you, open an issue that says only
+that you have a security report, with no details of it, and the maintainer will
+arrange a private way to send them.
 
 Expected response: acknowledgement within 7 days, triage within 14 days.
 If the finding is confirmed, coordinated disclosure is preferred — a fix
@@ -23,9 +24,6 @@ will be released before public details are published.
 `xcindex` is a local-only MCP plugin. It:
 
 - Reads Xcode's on-disk symbol index from your `DerivedData/` directory.
-- Writes a session-state file under `$TMPDIR/xcindex-edited-*.txt`
-  containing paths of Swift/ObjC files edited in the current Claude Code
-  session.
 - Downloads a matching release binary from GitHub on first use and caches
   it under the plugin directory.
 - Speaks MCP over stdio to the Claude Code CLI.

@@ -11,6 +11,9 @@ import LanguageServerProtocol
 actor RequestProcessor {
     private var querierCache: [String: IndexQuerier] = [:]
     private var lspClientCache: [String: LSPClient] = [:]
+    /// The session's folder, from the launch-time warm-up: named in the error
+    /// when a call passes no project, never used in its place.
+    private var sessionDirectory: String?
 
     /// Test hook: when non-nil, `lspClient(for:)` launches this binary
     /// instead of the auto-discovered sourcekit-lsp. Avoids relying on
@@ -21,19 +24,19 @@ actor RequestProcessor {
     func handle(_ request: Request) async -> Response {
         switch request.op {
         case "findRefs":
-            return handleFindRefs(request)
+            return await handleFindRefs(request)
         case "findSymbol":
-            return handleFindSymbol(request)
+            return await handleFindSymbol(request)
         case "findDefinition":
-            return handleFindDefinition(request)
+            return await handleFindDefinition(request)
         case "findOverrides":
-            return handleFindOverrides(request)
+            return await handleFindOverrides(request)
         case "findConformances":
-            return handleFindConformances(request)
+            return await handleFindConformances(request)
         case "blastRadius":
-            return handleBlastRadius(request)
+            return await handleBlastRadius(request)
         case "status":
-            return handleStatus(request)
+            return await handleStatus(request)
         case "planRename":
             return await handlePlanRename(request)
         default:
@@ -43,13 +46,36 @@ actor RequestProcessor {
 
     // MARK: - findRefs
 
-    private func handleFindRefs(_ request: Request) -> Response {
-        guard let symbolName = request.symbolName, !symbolName.isEmpty else {
-            return Response(error: "findRefs requires 'symbolName'")
+    private func handleFindRefs(_ request: Request) async -> Response {
+        let usr = request.usr.flatMap { $0.isEmpty ? nil : $0 }
+        let symbolName = request.symbolName.flatMap { $0.isEmpty ? nil : $0 }
+        guard usr != nil || symbolName != nil else {
+            return Response(error: "findRefs requires 'symbolName' or 'usr'")
         }
         do {
-            let querier = try makeQuerier(request)
-            return Response(occurrences: querier.findRefs(symbolName: symbolName))
+            let querier = try await makeQuerier(request)
+            let asked = usr.map { AskedUSRs(all: [$0], exact: [$0], sdkLeftOut: nil) }
+                ?? querier.usrs(asked: symbolName ?? "")
+            // The rows of the symbols named exactly as asked come first, so a
+            // bare name's functions, matched by their labels, never push a
+            // property of that name (or ObjC's `init`) past the rows shown.
+            let rows = querier.findRefs(usrs: asked.all, first: asked.exact)
+            let occurrences = rows.filter { asked.exact.contains($0.usr) } + rows.filter { !asked.exact.contains($0.usr) }
+            var found = Self.naming(stale: querier, Response(occurrences: occurrences))
+            found.sdkFunctionsLeftOut = asked.sdkLeftOut
+            // Name each symbol in the answer, so rows of same-named symbols
+            // can be told apart.
+            found.symbols = Set(occurrences.map(\.usr)).sorted().compactMap { querier.symbolSummary(usr: $0) }
+            if let symbol = found.symbols?.first, found.symbols?.count == 1,
+               let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath) {
+                // A file with no unit is named by the note on those.
+                found.unindexedUses = UnindexedUses.places(of: symbol.usr, named: symbol.name, querier: querier, root: root)
+                    .filter { querier.fileState($0.path) != .noUnit }
+                    .map { "\(Coverage.relative($0.path, to: root)):\($0.line):\($0.column)" }
+            }
+            return Self.covering(
+                found, querier: querier, request: request, name: symbolName ?? occurrences.first?.symbolName
+            )
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -57,13 +83,16 @@ actor RequestProcessor {
 
     // MARK: - findSymbol
 
-    private func handleFindSymbol(_ request: Request) -> Response {
+    private func handleFindSymbol(_ request: Request) async -> Response {
         guard let symbolName = request.symbolName, !symbolName.isEmpty else {
             return Response(error: "findSymbol requires 'symbolName'")
         }
         do {
-            let querier = try makeQuerier(request)
-            return Response(symbols: querier.findSymbol(symbolName: symbolName))
+            let querier = try await makeQuerier(request)
+            let answer = querier.findSymbolAnswer(symbolName: symbolName)
+            var response = Response(symbols: answer.symbols)
+            response.sdkFunctionsLeftOut = answer.sdkLeftOut
+            return response
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -71,17 +100,15 @@ actor RequestProcessor {
 
     // MARK: - findDefinition
 
-    private func handleFindDefinition(_ request: Request) -> Response {
+    private func handleFindDefinition(_ request: Request) async -> Response {
         guard let usr = request.usr, !usr.isEmpty else {
             return Response(error: "findDefinition requires 'usr'")
         }
         do {
-            let querier = try makeQuerier(request)
-            if let occ = querier.findDefinition(usr: usr) {
-                return Response(occurrences: [occ])
-            } else {
-                return Response(occurrences: [])
-            }
+            let querier = try await makeQuerier(request)
+            let found = querier.findDefinition(usr: usr).map { [$0] } ?? []
+            let named = Self.naming(stale: querier, Response(occurrences: found))
+            return Self.covering(named, querier: querier, request: request, name: found.first?.symbolName)
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -89,13 +116,18 @@ actor RequestProcessor {
 
     // MARK: - findOverrides
 
-    private func handleFindOverrides(_ request: Request) -> Response {
+    private func handleFindOverrides(_ request: Request) async -> Response {
         guard let usr = request.usr, !usr.isEmpty else {
             return Response(error: "findOverrides requires 'usr'")
         }
         do {
-            let querier = try makeQuerier(request)
-            return Response(occurrences: querier.findOverrides(usr: usr))
+            let querier = try await makeQuerier(request)
+            let found = querier.findOverrides(usr: usr)
+            let overridden = querier.findOverridden(usr: usr)
+            var named = Self.naming(stale: querier, Response(occurrences: found))
+            named.overridden = overridden
+            let name = found.first?.symbolName ?? overridden.first?.name
+            return Self.covering(named, querier: querier, request: request, name: name)
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -103,13 +135,15 @@ actor RequestProcessor {
 
     // MARK: - findConformances
 
-    private func handleFindConformances(_ request: Request) -> Response {
+    private func handleFindConformances(_ request: Request) async -> Response {
         guard let usr = request.usr, !usr.isEmpty else {
             return Response(error: "findConformances requires 'usr'")
         }
         do {
-            let querier = try makeQuerier(request)
-            return Response(occurrences: querier.findConformances(usr: usr))
+            let querier = try await makeQuerier(request)
+            let found = querier.findConformances(usr: usr)
+            let named = Self.naming(stale: querier, Response(occurrences: found))
+            return Self.covering(named, querier: querier, request: request, name: found.first?.symbolName)
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -117,13 +151,21 @@ actor RequestProcessor {
 
     // MARK: - blastRadius
 
-    private func handleBlastRadius(_ request: Request) -> Response {
+    private func handleBlastRadius(_ request: Request) async -> Response {
         guard let filePath = request.filePath, !filePath.isEmpty else {
             return Response(error: "blastRadius requires 'filePath'")
         }
         do {
-            let querier = try makeQuerier(request)
-            return Response(blastRadius: querier.blastRadius(filePath: filePath))
+            let querier = try await makeQuerier(request)
+            let radius = querier.blastRadius(filePath: filePath)
+            var response = Response(blastRadius: radius)
+            Self.markStale(&response, querier: querier, among: [filePath] + radius.affectedFiles)
+            response.askedFileState = "\(querier.fileState(filePath))"
+            if let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath) {
+                response.uncoveredFiles = querier.uncoveredSources(under: root).map { Coverage.relative($0, to: root) }
+                response.askedFileElsewhere = Coverage.elsewhere(filePath, root: root)
+            }
+            return response
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -131,14 +173,26 @@ actor RequestProcessor {
 
     // MARK: - status
 
-    private func handleStatus(_ request: Request) -> Response {
+    private func handleStatus(_ request: Request) async -> Response {
         do {
             let storePath = try DerivedDataLocator.indexStorePath(
                 projectPath: request.projectPath,
-                indexStorePath: request.indexStorePath
+                indexStorePath: request.indexStorePath,
+                sessionDirectory: sessionDirectory
             )
-            let querier = try querierForStore(storePath)
-            return Response(status: querier.status(storePath: storePath))
+            let querier = try await querierForStore(storePath, projectPath: request.projectPath)
+            var status = querier.status(storePath: storePath)
+            status.additionalStores = querier.stores.dropFirst().map(\.path)
+            status.staleRebuiltByPackage = status.staleFiles.filter(querier.rebuiltByPackageOnly)
+            let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: storePath)
+            status.otherPlatformFiles = querier.otherPlatformFiles(under: root).map { path in
+                root.map { Coverage.relative(path, to: $0) } ?? path
+            }
+            if let root {
+                status.projectRoot = root
+                status.uncoveredFiles = querier.uncoveredSources(under: root).map { Coverage.relative($0, to: root) }
+            }
+            return Response(status: status)
         } catch {
             // Surface the real failure rather than a synthetic "fresh
             // empty index": a broken store, missing libIndexStore, or
@@ -146,6 +200,48 @@ actor RequestProcessor {
             // to a project with zero edits.
             return Response(error: error.localizedDescription)
         }
+    }
+
+    /// `response` with the files its occurrences name that changed after
+    /// the index last read them.
+    private static func naming(stale querier: IndexQuerier, _ response: Response) -> Response {
+        var named = response
+        markStale(&named, querier: querier, among: (response.occurrences ?? []).map(\.path))
+        return named
+    }
+
+    /// Set the stale files among `paths`, and which of them only a package's
+    /// own build re-indexes.
+    private static func markStale(_ response: inout Response, querier: IndexQuerier, among paths: [String]) {
+        let stale = querier.staleFiles(among: paths)
+        response.staleFiles = stale
+        response.staleRebuiltByPackage = stale.filter(querier.rebuiltByPackageOnly)
+    }
+
+    /// `response` with the files that mention `name` where its uses may be
+    /// missing from the answer: files whose code for another platform the
+    /// index has not read since they changed, and, when a project root is
+    /// known, files the index has no unit for.
+    private static func covering(
+        _ response: Response, querier: IndexQuerier, request: Request, name: String?
+    ) -> Response {
+        guard let name, case let base = RenamePlanner.baseName(of: name), !base.isEmpty else { return response }
+        let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath)
+        let shown: (String) -> String = { path in root.map { Coverage.relative(path, to: $0) } ?? path }
+        var covered = response
+        let otherPlatform = querier.otherPlatformFiles(under: root, mentioning: base)
+        if !otherPlatform.isEmpty {
+            covered.otherPlatformFiles = otherPlatform.map(shown)
+            covered.uncoveredName = base
+        }
+        if let root {
+            let mentioning = Coverage.files(querier.uncoveredSources(under: root), mentioning: base)
+            if !mentioning.isEmpty {
+                covered.uncoveredFiles = mentioning.map(shown)
+                covered.uncoveredName = base
+            }
+        }
+        return covered
     }
 
     // MARK: - planRename
@@ -158,8 +254,8 @@ actor RequestProcessor {
             return Response(error: "planRename requires 'newName'")
         }
         do {
-            let querier = try makeQuerier(request)
-            let planner = RenamePlanner(querier: querier)
+            let querier = try await makeQuerier(request)
+            let planner = RenamePlanner(querier: querier, isStale: { querier.fileState($0) == .stale })
             let indexstorePlan = planner.plan(usr: usr, newName: newName)
 
             // Refusals and empty plans skip LSP — reconciliation adds
@@ -167,6 +263,7 @@ actor RequestProcessor {
             if indexstorePlan.refusal != nil || indexstorePlan.ranges.isEmpty {
                 return Response(renamePlan: indexstorePlan)
             }
+            let staleInPlan = querier.staleFiles(among: indexstorePlan.ranges.map(\.path))
 
             let reconciled = await reconcileWithLSP(
                 plan: indexstorePlan,
@@ -174,7 +271,17 @@ actor RequestProcessor {
                 request: request,
                 querier: querier
             )
-            return Response(renamePlan: reconciled)
+            let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath)
+            let whole = UnindexedUses.adding(to: reconciled, querier: querier, root: root, sources: planner.sources)
+            var response = Self.covering(
+                Response(renamePlan: whole), querier: querier, request: request, name: whole.oldName
+            )
+            if response.uncoveredFiles != nil || response.otherPlatformFiles != nil {
+                response.renamePlan = withWarnings(whole, appending: [.usesOutsideIndex])
+            }
+            response.staleFiles = staleInPlan
+            response.staleRebuiltByPackage = staleInPlan.filter(querier.rebuiltByPackageOnly)
+            return response
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -257,10 +364,11 @@ extension RequestProcessor {
     private func queryReferences(
         client: LSPClient, workspaceRoot: URL, def: OccurrenceResult
     ) async throws -> [LSPRefLocation] {
-        // IndexStoreDB is 1-indexed UTF-8; LSP is 0-indexed UTF-16. The
-        // -1 alignment only holds exactly for ASCII identifiers;
-        // non-ASCII names are already flagged yellow in the planner.
-        let position = Position(line: def.line - 1, utf16index: def.column - 1)
+        // IndexStoreDB is 1-indexed UTF-8; LSP is 0-indexed UTF-16.
+        let position = Position(
+            line: def.line - 1,
+            utf16index: SourceLines().utf16Offset(path: def.path, line: def.line, utf8Column: def.column)
+        )
         let fileURL = URL(fileURLWithPath: def.path)
         let locations: [Location]
         do {
@@ -360,13 +468,14 @@ extension RequestProcessor {
     /// call, which queues behind this on the actor and reuses the result.
     /// Returns false, silently, when there is no index to open.
     @discardableResult
-    func warmUp(projectPath: String?, indexStorePath: String? = nil) -> Bool {
+    func warmUp(projectPath: String?, indexStorePath: String? = nil) async -> Bool {
+        sessionDirectory = projectPath
         do {
             let storePath = try DerivedDataLocator.indexStorePath(
                 projectPath: projectPath,
                 indexStorePath: indexStorePath
             )
-            _ = try querierForStore(storePath)
+            _ = try await querierForStore(storePath, projectPath: projectPath)
             return true
         } catch {
             return false
@@ -375,21 +484,53 @@ extension RequestProcessor {
 
     // MARK: - Helpers
 
-    private func makeQuerier(_ request: Request) throws -> IndexQuerier {
+    private func makeQuerier(_ request: Request) async throws -> IndexQuerier {
         let storePath = try DerivedDataLocator.indexStorePath(
             projectPath: request.projectPath,
-            indexStorePath: request.indexStorePath
+            indexStorePath: request.indexStorePath,
+            sessionDirectory: sessionDirectory
         )
-        return try querierForStore(storePath)
+        return try await querierForStore(storePath, projectPath: request.projectPath)
     }
 
-    private func querierForStore(_ storePath: String) throws -> IndexQuerier {
+    /// The cached querier for a store, or a new one, with the project's local
+    /// package stores attached and every store refreshed against the sources.
+    /// Opening awaits the unit reader, and the actor takes other requests
+    /// meanwhile, so the cache is checked again before a second querier is
+    /// built for the same store.
+    private func querierForStore(_ storePath: String, projectPath: String? = nil) async throws -> IndexQuerier {
+        let querier: IndexQuerier
         if let cached = querierCache[storePath] {
-            return cached
+            querier = cached
+        } else {
+            let reader = try await UnitReader.open(storePath: storePath, libraryPath: indexStoreLibraryPath())
+            if let cached = querierCache[storePath] {
+                querier = cached
+            } else {
+                querier = try IndexQuerier(storePath: storePath, reader: reader)
+                querierCache[storePath] = querier
+            }
         }
-        let querier = try IndexQuerier(storePath: storePath)
-        querierCache[storePath] = querier
+        if let root = Coverage.projectRoot(projectPath: projectPath, storePath: storePath) {
+            await attachPackageStores(to: querier, under: root)
+        }
+        try querier.refresh()
         return querier
+    }
+
+    /// Attach the local package stores under `root` that the querier does not
+    /// read yet. A store that cannot be opened is skipped and said on stderr;
+    /// the answer then comes from the stores that could.
+    private func attachPackageStores(to querier: IndexQuerier, under root: String) async {
+        let attached = Set(querier.stores.map { IndexQuerier.canonical($0.path) })
+        for path in Coverage.packageStores(of: querier.listFiles(under: root).packages) where !attached.contains(IndexQuerier.canonical(path)) {
+            do {
+                let reader = try await UnitReader.open(storePath: path, libraryPath: indexStoreLibraryPath())
+                try querier.addStore(path: path, reader: reader)
+            } catch {
+                FileHandle.standardError.write(Data("xcindex: skipping package store \(path): \(error)\n".utf8))
+            }
+        }
     }
 
     private func lspClient(for workspaceRoot: URL) async throws -> LSPClient {
@@ -428,15 +569,22 @@ extension RequestProcessor {
         lspBinaryOverrideForTesting = binary
     }
 
-    /// Tear down every cached sourcekit-lsp subprocess. Called on
-    /// normal EOF and from the SIGINT/SIGTERM handlers in main.swift —
-    /// idempotent per `LSPClient.shutdown()`.
+    /// Tear down every cached sourcekit-lsp subprocess and close every index
+    /// database. Called on normal EOF and from the SIGINT/SIGTERM handlers in
+    /// main.swift; idempotent.
+    ///
+    /// Dropping the queriers closes their IndexStoreDB databases, and a closed
+    /// database is moved to `v13/saved` under its `$TMPDIR/xcindex-db-<key>`
+    /// folder. The next server start takes `saved` over and imports only the
+    /// units that changed, instead of building the database again from the
+    /// whole store.
     func shutdownAll() async {
         let clients = Array(lspClientCache.values)
         lspClientCache.removeAll()
         for client in clients {
             await client.shutdown()
         }
+        querierCache.removeAll()
     }
 
     /// Pick a sensible workspace root to hand to sourcekit-lsp.
