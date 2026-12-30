@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+### Added
+- Each subagent is told, before its first step, what the tools are for and how
+  fresh the index is. Until now only the session was: a subagent started with
+  the tools' names and the skill's description. An agent in a git worktree is
+  told about that worktree's index, not the main checkout's.
+
+### Changed
+- The note at the start says first what the tools are for, and names the skill
+  to load before a rename, a deletion or a signature change.
+
 ### Fixed
 - The tools work in plan mode, for the session and for its Plan agent. Claude
   Code refused them there ("Cannot call ... while in plan mode"), as none was

@@ -138,7 +138,7 @@ and the Swift patterns `plan_rename` is tested on in
 ## Skill & hooks
 
 - **`swift-symbols`** — how to read the index's answers and what they leave out, for finding uses, planning a refactor, renaming, changing a signature or deleting code.
-- **`SessionStart` hook** — reports index freshness up front.
+- **`SessionStart` and `SubagentStart` hooks** — say what the tools are for and how fresh the index is, to the session and to each subagent before its first step. An agent in a git worktree is told about that worktree's index.
 - **`PreToolUse` hook** (Grep) — when Claude is about to grep Swift/ObjC source (`*.swift`/`*.m`/`*.mm` glob, `type: swift`, or a Swift file path), injects a one-line reminder that the semantic xcsym tools and skill exist. Non-blocking — the Grep proceeds either way; free-text searches (TODOs, log messages) are unaffected.
 
 ## Troubleshooting

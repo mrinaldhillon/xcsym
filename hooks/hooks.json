@@ -1,5 +1,5 @@
 {
-  "description": "xcsym hooks: index freshness note at session start, and a note on the index's limits when grepping Swift/ObjC source",
+  "description": "xcsym hooks: what the tools are for and how fresh the index is, at the start of a session and of each subagent, and a note on the index's limits when grepping Swift/ObjC source",
   "hooks": {
     "SessionStart": [
       {
@@ -7,6 +7,16 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\""
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\" --subagent"
           }
         ]
       }

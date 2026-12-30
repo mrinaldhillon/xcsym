@@ -86,8 +86,9 @@ newer unit, with nothing to reset between sessions.
   name is not written (a macro expansion, an implied call) is left out. A
   green range always had the old name read at it. A name that is also stored
   data is yellow at its declaration (`name_is_stored`).
-- The `SessionStart` hook prints a cheap whole-project note: how many Swift
-  files are newer than the store's newest write.
+- One hook prints a cheap whole-project note at the start of a session
+  (`SessionStart`) and of each subagent (`SubagentStart`): what the tools are
+  for, and how many Swift files are newer than the store's newest write.
 
 **Warn, never act.** The plugin does not trigger builds on your behalf.
 

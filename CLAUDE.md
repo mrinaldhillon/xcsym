@@ -127,8 +127,10 @@ what differs, is named too (`UnitTable.otherPlatformGaps`,
   formatted by `Dispatcher.staleNote`); `status` lists every stale file.
 - `plan_rename` marks ranges in stale files red (`file_newer_than_unit`), and
   any range whose line no longer holds the old name red (`name_not_at_range`).
-- The `SessionStart` hook prints a cheap whole-project note: how many Swift
-  files are newer than the store's newest write.
+- `hooks/session-start.sh` prints a cheap whole-project note at the start of a
+  session and, with `--subagent`, of each subagent: what the tools are for, and
+  how many Swift files are newer than the store's newest write. For a subagent
+  it must be the `SubagentStart` JSON, as Claude Code drops plain text there.
 
 Hooks **warn, never act** — no automatic builds. This is deliberate.
 
@@ -161,7 +163,8 @@ the session state file stays keyed on the raw CWD.
   (`scripts/set-plugin-version.sh`); `ServerProcessTests` holds them equal.
 - `.mcp.json` — MCP server registration; uses `${CLAUDE_PLUGIN_ROOT}` so paths
   resolve wherever Claude Code installs the plugin.
-- `hooks/hooks.json` — declares the `SessionStart` and `PreToolUse` (Grep) hooks.
+- `hooks/hooks.json` — declares the `SessionStart`, `SubagentStart` and
+  `PreToolUse` (Grep) hooks.
 - `skills/swift-symbols/SKILL.md` — the one skill. Its frontmatter
   `description` is what Claude scans to decide whether to load it; that is the
   load-bearing trigger, not the body. The body holds only what a tool's

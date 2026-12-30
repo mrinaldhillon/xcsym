@@ -1,14 +1,39 @@
 #!/usr/bin/env bash
-# xcsym: session-start hook
+# xcsym: session-start hook, for a session (SessionStart) and, with --subagent,
+# for each subagent (SubagentStart)
 #
-# If a .xcodeproj / .xcworkspace lives in the current working directory, check
-# its index freshness and emit a short note so Claude knows whether to trust
-# the xcsym MCP tools' results. (Per-file staleness is decided by the server
-# from the index's own unit dates; this note is the cheap whole-project view.)
+# If a .xcodeproj / .xcworkspace lives in the current working directory, say
+# what the xcsym MCP tools are for, check the project's index freshness and
+# emit a short note so Claude knows whether to trust their results. (Per-file
+# staleness is decided by the server from the index's own unit dates; this note
+# is the cheap whole-project view.)
+#
+# Why a hook: its text is there before a subagent's first step. The server's
+# `instructions` reach a subagent only after its first tool call (seen with
+# Claude Code 2.1.358).
 #
 # Exit 0 always — a missing index is informative, not fatal.
 
 set -euo pipefail
+
+SUBAGENT=no
+if [[ "${1:-}" == "--subagent" ]]; then SUBAGENT=yes; fi
+
+# emit <text>...: the hook's one answer. Claude Code adds plain text to a
+# session, but drops it at SubagentStart, where it takes only this JSON. Escaped
+# in bash itself, so that the trap below can use it when a tool is missing. A
+# control character (possible in a file name) becomes a space.
+emit() {
+    local text="$*"
+    if [[ "$SUBAGENT" == no ]]; then
+        printf '%s\n' "$text"
+        return 0
+    fi
+    text=${text//\\/\\\\}
+    text=${text//\"/\\\"}
+    text=${text//[[:cntrl:]]/ }
+    printf '{"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": "%s"}}\n' "$text"
+}
 
 # Backstop the "Exit 0 always" contract: even if a future edit introduces a
 # `set -e` landmine, this hook must never return non-zero (a missing index is
@@ -17,9 +42,29 @@ set -euo pipefail
 # the freshness note never prints, and a silent success looks identical to "all
 # clear." Emit one diagnostic line so the user knows the freshness signal is
 # unreliable rather than absent-by-success, then still exit 0.
-trap 'rc=$?; if [[ $rc -ne 0 ]]; then echo "[xcsym] session-start hook exited unexpectedly (code $rc); skipping freshness note — xcsym MCP tool results may be stale."; fi; exit 0' EXIT
+trap 'rc=$?; if [[ $rc -ne 0 ]]; then emit "[xcsym] session-start hook exited unexpectedly (code $rc); skipping freshness note — xcsym MCP tool results may be stale."; fi; exit 0' EXIT
 
 CWD="${CLAUDE_PROJECT_DIR:-$(pwd)}"
+
+# In a git worktree of the same repository, take that checkout: its index is its
+# own. CLAUDE_PROJECT_DIR stays the folder the session started in; the `cwd` of
+# the event's JSON, on standard input, is where the agent works. The folder
+# keeps its place in the repository, so an agent deep in the worktree, or a
+# session started in a subfolder, still finds the project.
+INPUT=""
+if [[ ! -t 0 ]]; then INPUT=$(cat 2>/dev/null || true); fi
+AGENT_DIR=""
+if [[ -n "$INPUT" ]]; then
+    AGENT_DIR=$(printf '%s' "$INPUT" | plutil -extract cwd raw -o - - 2>/dev/null || true)
+fi
+if [[ -d "$AGENT_DIR" && "$AGENT_DIR" != "$CWD" ]]; then
+    in_git() { git -C "$1" rev-parse --path-format=absolute "$2" 2>/dev/null || true; }
+    REPOSITORY=$(in_git "$CWD" --git-common-dir)
+    if [[ -n "$REPOSITORY" && "$(in_git "$AGENT_DIR" --git-common-dir)" == "$REPOSITORY" ]]; then
+        CWD="$(in_git "$AGENT_DIR" --show-toplevel)/$(in_git "$CWD" --show-prefix)"
+        CWD="${CWD%/}"
+    fi
+fi
 
 # ── Find the nearest .xcodeproj or .xcworkspace ──────────────────────────────
 
@@ -133,8 +178,9 @@ if [[ -z "$DATA_STORE" ]]; then
 fi
 
 if [[ -z "$DATA_STORE" || ! -d "$DATA_STORE/Index.noindex/DataStore" ]]; then
-    echo "[xcsym] No Xcode index found for ${PROJECT_NAME}." \
-         "The xcsym MCP tools need one: open the project in Xcode and let it index, or build it."
+    emit "[xcsym] No Xcode index found for ${PROJECT_NAME}." \
+         "The xcsym MCP tools, which answer where a Swift or Objective-C symbol is defined and who uses it," \
+         "need one: open the project in Xcode and let it index, or build it."
     exit 0
 fi
 
@@ -198,25 +244,28 @@ done <<< "$STALE_LIST"
 # `-f` as --file-system and prints filesystem stats instead of the date.
 INDEX_DATE=$(/usr/bin/stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$FRESH_REF" 2>/dev/null || echo "unknown")
 
-# Say only what the comparison shows; the server judges each file itself, and
+# First what the tools are for: a subagent starts with their names and the
+# skill's description, and no word on when to use them. Then only what the comparison shows; the server judges each file itself, and
 # names what re-indexes it. Xcode re-indexes edited files on its own while the
-# project is open, so no build is prescribed. The last sentence is ios-kit's rule (0.64.0) for when a word search
-# is also needed.
+# project is open, so no build is prescribed. The last sentence is ios-kit's
+# rule (0.64.0) for when a word search is also needed, with the skill to load.
+PURPOSE="[xcsym] Ask the xcsym MCP tools (find_symbol, then find_references with its usr) where a Swift or"
+PURPOSE="$PURPOSE Objective-C symbol is defined and who uses it, before a text search."
 RULE="For reading who uses a symbol, the answer is enough, and it names any file it has no unit for;"
-RULE="$RULE before a rename, a deletion or a signature change, also word-search the name."
+RULE="$RULE before a rename, a deletion or a signature change, also word-search the name,"
+RULE="$RULE and first load the skill xcsym:swift-symbols."
 if (( STALE_COUNT == 0 )); then
-    echo "[xcsym] Index for ${PROJECT_NAME}: no Swift file is newer than its last write (${INDEX_DATE})." \
-         "The xcsym MCP tools (find_symbol, find_references, ...) answer from it and the" \
-         "local packages' own stores. $RULE"
+    emit "$PURPOSE Index for ${PROJECT_NAME}: no Swift file is newer than its last write (${INDEX_DATE})." \
+         "The tools answer from it and the local packages' own stores. $RULE"
 else
     NAMES_JOINED=$(printf "%s, " "${STALE_FILES[@]}" | sed 's/, $//')
     ELLIPSIS=""
     if (( STALE_COUNT > ${#STALE_FILES[@]} )); then
         ELLIPSIS=", ..."
     fi
-    echo "[xcsym] ${STALE_COUNT} Swift file(s) newer than the index for ${PROJECT_NAME}" \
+    emit "$PURPOSE ${STALE_COUNT} Swift file(s) newer than the index for ${PROJECT_NAME}" \
          "(last written ${INDEX_DATE}): ${NAMES_JOINED}${ELLIPSIS}." \
-         "Answers from the xcsym MCP tools may show those files' old lines until they are" \
+         "The tools' answers may show those files' old lines until they are" \
          "re-indexed: by Xcode on its own while the project is open, or on a build in Xcode or with" \
          "xcodebuild; a file only in a local package's own index, by \`swift build --build-tests\`" \
          "in the package or a language server started after the change. $RULE"

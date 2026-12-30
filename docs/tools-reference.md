@@ -443,7 +443,7 @@ and wire up `compile_commands.json` for the current project.
 | ----------------------------- | ---------------------------------------------------------------------- |
 | `SOURCEKIT_LSP_PATH`          | Override the auto-detected sourcekit-lsp binary path.                  |
 | `XCSYM_DISABLE_PLAN_RENAME` | Set to `1` to make `plan_rename` refuse every request (kill switch).   |
-| `CLAUDE_PROJECT_DIR`          | The project the session-start hook checks and the server opens at launch; overrides CWD. |
+| `CLAUDE_PROJECT_DIR`          | The project the session-start hook checks and the server opens at launch; overrides CWD. For an agent in a git worktree of the same repository, the hook checks the worktree. |
 
 ---
 

@@ -48,8 +48,23 @@ chmod +x "$SHIM/defaults"
 run_hook() {
     local proj_dir="$1" home="${2:-$root/home}" path="${3:-$SHIM:$PATH}"
     mkdir -p "$home"
-    output=$(CLAUDE_PROJECT_DIR="$proj_dir" HOME="$home" PATH="$path" bash "$HOOK" 2>&1)
+    output=$(CLAUDE_PROJECT_DIR="$proj_dir" HOME="$home" PATH="$path" bash "$HOOK" 2>&1 </dev/null)
     status=$?
+}
+
+# run_subagent <project_dir> [home] [path] [cwd]
+# Runs the hook as Claude Code does when a subagent starts: the option, and the
+# event's JSON on standard input. Claude Code reads standard output alone, so
+# standard error stays out of $output. $event and $text are the two fields it
+# takes from the answer; both are empty when the answer is not JSON.
+run_subagent() {
+    local proj_dir="$1" home="${2:-$root/home}" path="${3:-$SHIM:$PATH}" cwd="${4:-$1}"
+    mkdir -p "$home"
+    output=$(printf '{"cwd": "%s", "agent_type": "Plan", "hook_event_name": "SubagentStart"}' "$cwd" |
+        CLAUDE_PROJECT_DIR="$proj_dir" HOME="$home" PATH="$path" bash "$HOOK" --subagent 2>/dev/null)
+    status=$?
+    event=$(printf '%s' "$output" | plutil -extract hookSpecificOutput.hookEventName raw -o - - 2>/dev/null) || event=""
+    text=$(printf '%s' "$output" | plutil -extract hookSpecificOutput.additionalContext raw -o - - 2>/dev/null) || text=""
 }
 
 # ── Case 1: bare .xcodeproj — issue #9, both root causes ─────────────────────
@@ -359,7 +374,7 @@ ok "a DerivedData folder owned by another checkout is never used"
 # session edit list and its state file are gone (#10). The hook must not write
 # one.
 t15="$root/tmp15"; mkdir -p "$t15"
-output=$(TMPDIR="$t15" CLAUDE_PROJECT_DIR="$p5" HOME="$home5" PATH="$SHIM:$PATH" bash "$HOOK" 2>&1)
+output=$(TMPDIR="$t15" CLAUDE_PROJECT_DIR="$p5" HOME="$home5" PATH="$SHIM:$PATH" bash "$HOOK" 2>&1 </dev/null)
 status=$?
 [[ "$status" -eq 0 ]] || fail "case15: expected exit 0, got $status"
 leftover=$(find "$t15" -name 'xcsym-edited-*' | head -1)
@@ -394,5 +409,121 @@ case "$output" in
     *"local package's tests"*) fail "case14: still says a local package's tests are not indexed: '$output'" ;;
 esac
 ok 'no note says "xcsym_*", "Index is current" or "Build in Xcode"; the note states the rule'
+
+# ── Case 16: the note says first what the tools are for ───────────────────────
+# Without an index the tools have no answer, so that note does not send anyone
+# to them.
+for c in 5 6; do
+    case "$c" in
+        5) run_hook "$p5" "$home5" ;;
+        6) run_hook "$p6" "$home6" ;;
+    esac
+    case "$output" in
+        "[xcsym] Ask the xcsym MCP tools "*"where a Swift or Objective-C symbol is defined and who uses it"*) ;;
+        *) fail "case16: the note from case $c does not start with what the tools are for: '$output'" ;;
+    esac
+    case "$output" in
+        *"load the skill xcsym:swift-symbols"*) ;;
+        *) fail "case16: the note from case $c does not name the skill: '$output'" ;;
+    esac
+done
+run_hook "$p1"
+case "$output" in
+    *"Ask the xcsym MCP tools"*) fail "case16: sends the reader to tools that have no index: '$output'" ;;
+    *"where a Swift or Objective-C symbol is defined and who uses it"*) ;;
+    *) fail "case16: the no-index note does not say what the tools are for: '$output'" ;;
+esac
+ok 'the note says first what the tools are for'
+
+# ── Case 17: a subagent gets the same text, as JSON ───────────────────────────
+# Claude Code drops plain text printed at SubagentStart.
+home17="$root/home17"
+p17="$root/case17/Quote"
+ds17="$home17/Library/Developer/Xcode/DerivedData/Quote-xyz/Index.noindex/DataStore"
+mkdir -p "$p17/Quote.xcodeproj/project.xcworkspace" "$ds17"
+touch -t 200001010000 "$ds17"
+: > "$p17/A \"quoted\" back\\slash é.swift"
+for c in 1 5 6 17; do
+    case "$c" in
+        1) args=("$p1" "$root/home") ;;
+        5) args=("$p5" "$home5") ;;
+        6) args=("$p6" "$home6") ;;
+        17) args=("$p17" "$home17") ;;
+    esac
+    run_hook "${args[@]}"
+    plain="$output"
+    run_subagent "${args[@]}"
+    [[ "$status" -eq 0 ]] || fail "case17: expected exit 0 for case $c, got $status"
+    [[ "$event" == SubagentStart ]] || fail "case17: case $c is not JSON for SubagentStart: '$output'"
+    [[ -n "$text" && "$text" == "$plain" ]] || fail "case17: case $c differs from the plain note:
+  plain: '$plain'
+  JSON:  '$text'"
+done
+case "$text" in
+    *'A "quoted" back\slash é.swift'*) ;;
+    *) fail "case17: the file name did not survive: '$text'" ;;
+esac
+ok 'a subagent gets the same text as JSON, also with a quote and a backslash in a file name'
+
+run_subagent "$p4" "$root/home" "$BROKEN:$SHIM:$PATH"
+[[ "$status" -eq 0 ]] || fail "case17: trap must force exit 0, got $status"
+case "$event:$text" in
+    SubagentStart:*"exited unexpectedly"*) ;;
+    *) fail "case17: the diagnostic on an abort is not JSON: '$output'" ;;
+esac
+ok 'the diagnostic on an abnormal abort is JSON for a subagent too'
+
+run_subagent "$root/case10/tool" "$home10"
+[[ "$status" -eq 0 && -z "$output" ]] || fail "case17: expected silence without a project, got $status: '$output'"
+ok 'a subagent gets nothing where there is no Xcode project'
+
+# ── Case 18: an agent in a git worktree is told about that worktree's index ───
+# CLAUDE_PROJECT_DIR stays the folder the session started in; the input's `cwd`
+# is the worktree. The session here started in a subfolder of the repository.
+home18="$root/home18"
+dd18="$home18/Library/Developer/Xcode/DerivedData"
+repo18="$root/case18/repo"
+tree18="$repo18/.claude/worktrees/agent-1"
+mkdir -p "$repo18/ios/Tree.xcodeproj/project.xcworkspace" "$repo18/ios/Sources/Deep" \
+         "$dd18/Tree-main/Index.noindex/DataStore" "$dd18/Tree-worktree/Index.noindex/DataStore"
+: > "$repo18/ios/Tree.xcodeproj/project.pbxproj"
+: > "$repo18/ios/Sources/Deep/.keep"
+(
+    export HOME="$home18" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+    cd "$repo18" && git init -q && git add ios &&
+        git -c user.name=test -c user.email=test@example.invalid commit -q -m start &&
+        git worktree add -q "$tree18" -b agent-1
+) >/dev/null 2>&1 || fail "case18: could not make the worktree"
+write_owner "$dd18/Tree-main" "$(cd -P "$repo18" && pwd -P)/ios/Tree.xcodeproj"
+write_owner "$dd18/Tree-worktree" "$(cd -P "$tree18" && pwd -P)/ios/Tree.xcodeproj"
+touch -t 200001010000 "$dd18/Tree-main/Index.noindex/DataStore"
+touch -t 200101010000 "$dd18/Tree-worktree/Index.noindex/DataStore"
+
+expect18() { # <cwd> <date of the index expected> <what>
+    run_subagent "$repo18/ios" "$home18" "$SHIM:$PATH" "$1"
+    case "$text" in
+        *"Index for Tree: "*"($2"*) ;;
+        *) fail "case18: $3: expected the index written $2, got: '$output'" ;;
+    esac
+}
+expect18 "$tree18" 2001-01-01 "agent at the worktree's root"
+expect18 "$tree18/ios/Sources/Deep" 2001-01-01 "agent deep in the worktree"
+expect18 "$repo18/ios" 2000-01-01 "agent in the session's folder"
+expect18 "$repo18/ios/Sources/Deep" 2000-01-01 "agent deep in the session's checkout"
+expect18 "$root" 2000-01-01 "agent outside the repository"
+ok "a subagent in a git worktree is told about that worktree's index"
+
+# ── Case 19: the plugin registers both starts ─────────────────────────────────
+HOOKS_JSON="${SCRIPT_DIR}/../../hooks/hooks.json"
+command_of() { plutil -extract "hooks.$1.0.hooks.0.command" raw -o - "$HOOKS_JSON" 2>/dev/null; }
+case "$(command_of SessionStart)" in
+    *'/hooks/session-start.sh"') ;;
+    *) fail "case19: SessionStart does not run the hook in plain text" ;;
+esac
+case "$(command_of SubagentStart)" in
+    *'/hooks/session-start.sh" --subagent') ;;
+    *) fail "case19: SubagentStart does not run the hook with --subagent" ;;
+esac
+ok 'hooks.json runs the note at both starts'
 
 printf '\nAll %d session-start hook checks passed.\n' "$PASS"
