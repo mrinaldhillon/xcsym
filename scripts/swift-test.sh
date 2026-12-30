@@ -10,6 +10,10 @@
 # fixtures' build caches (xcsym-<name>-build) stay in the temporary folder,
 # to be reused across runs.
 #
+# The build for the tests has a folder of its own too, service/.build/tests, which
+# stays. In the shared one it made the next release build compile every library
+# again: 100 seconds instead of 2, in each release (measured 2026-12-30).
+#
 # Usage: scripts/swift-test.sh [swift test arguments...]
 #   e.g. scripts/swift-test.sh --parallel
 #        scripts/swift-test.sh --filter CurrentUnitsTests
@@ -25,4 +29,5 @@ RUN="$(mktemp -d "${TMP%/}/xcsym-tests-XXXXXX")" || { echo "swift-test.sh: canno
 trap 'rm -rf "$RUN"' EXIT
 mkdir -p "$RUN/tmp" "$RUN/db"
 
-cd "$ROOT/service" && XCSYM_TEST_TMP="$RUN/tmp" XCSYM_DB_DIR="$RUN/db" swift test --only-use-versions-from-resolved-file "$@"
+cd "$ROOT/service" && XCSYM_TEST_TMP="$RUN/tmp" XCSYM_DB_DIR="$RUN/db" swift test \
+    --scratch-path .build/tests --only-use-versions-from-resolved-file "$@"
