@@ -206,14 +206,19 @@ Releases are cut on a maintainer's Mac with `make release`
    (`scripts/build-release-binary.sh`, which also runs on its own).
 4. semantic-release analyzes the commits since the last tag. If any
    `feat:` / `fix:` / `feat!:` commits exist, it sets the version in
-   `plugin.json` and `Version.swift`, builds the binary again with it, commits
-   and tags, and creates the GitHub release.
+   `plugin.json` and `Version.swift`, builds the binary again with it, writes
+   that binary's SHA-256 into `launcher/xcsym.sha256`, commits and tags, and
+   creates the GitHub release.
 5. The script uploads the binary as the release's `xcsym` asset and
-   checks GitHub's digest of it against the local one. The `launcher/run`
-   launcher's `/releases/latest/download/` URL then resolves to it.
+   checks GitHub's digest of it against the local one. `launcher/run` fetches
+   it from the release of the plugin's own version, and starts it only if its
+   SHA-256 is the committed one. So if the upload fails, upload the files the
+   script kept, with the command it prints: a rebuild may give another file.
    `xcsym.dSYM.zip` goes with it: the names stripped from that binary, to
    read a crash report with
    (`atos -o xcsym.dSYM/Contents/Resources/DWARF/xcsym -arch arm64 -l <load address> <address>`).
+
+A dry run stops before the checksum is written and the files are uploaded.
 
 To preview what the next release will contain:
 

@@ -16,14 +16,20 @@
 # semantic-release (.releaserc.json) with the new version written, before
 # anything is tagged. Run it by hand to see what a release would publish.
 #
-# Usage:  scripts/build-release-binary.sh
+# Usage:
+#   scripts/build-release-binary.sh                     build and check
+#   scripts/build-release-binary.sh --record-checksum   and write the program's
+#       SHA-256 into launcher/xcsym.sha256, the only file launcher/run starts
+#       after a download. For the release, which commits it with the version.
 # Output: the files, in service/.build/release-assets/, and one line for each.
 # Exit:   0 on success, 1 on a failure, 2 on bad usage.
 
 set -euo pipefail
 
+RECORD=no
 if [[ $# -gt 0 ]]; then
     case "$1" in
+        --record-checksum) RECORD=yes ;;
         -h|--help) sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "build-release-binary.sh: unknown argument: $1 (see --help)" >&2; exit 2 ;;
     esac
@@ -93,3 +99,8 @@ for file in "$binary" "$OUT/xcsym.dSYM.zip"; do
     printf '%s  %s bytes  sha256 %s\n' "$file" "$(wc -c < "$file" | tr -d ' ')" \
         "$(shasum -a 256 "$file" | cut -d' ' -f1)"
 done
+
+if [[ "$RECORD" == yes ]]; then
+    shasum -a 256 "$binary" | cut -d' ' -f1 > "$ROOT/launcher/xcsym.sha256"
+    printf 'launcher/xcsym.sha256 -> %s\n' "$(cat "$ROOT/launcher/xcsym.sha256")"
+fi

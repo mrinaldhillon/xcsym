@@ -7,7 +7,8 @@
 # Responsibilities:
 #   1. Ensure launcher/xcsym (the Swift binary) is present. On first run we
 #      either symlink a from-source build (contributors) or download the
-#      matching release binary from GitHub.
+#      release binary of the plugin's own version from GitHub, and check it
+#      against the checksum the plugin was released with.
 #   2. Exec into the binary, preserving stdin/stdout so MCP stdio works.
 
 set -euo pipefail
@@ -36,26 +37,37 @@ ensure_binary() {
         return 0
     fi
 
-    # Fallback: download the asset from the latest GitHub release of this
-    # repository. The /releases/latest/download/ URL is stable and always
-    # redirects to whatever the most recent published release has as an
-    # asset — so launcher/run doesn't need to parse plugin.json or stay in
-    # lockstep with any particular version tag.
-    local url="https://github.com/mrinaldhillon/xcsym/releases/latest/download/xcsym"
+    # Fallback: download the program from GitHub. It is the one released with
+    # this version of the plugin, not the latest, so that it fits the hooks and
+    # the skill beside it. The release commits the program's checksum to
+    # xcsym.sha256, and no other file is started: neither one replaced on
+    # GitHub, nor one cut short.
+    local version expected actual url
     local tmp="${LAUNCHER_DIR}/xcsym.download.$$"
-
-    mkdir -p "$LAUNCHER_DIR"
-    echo "[xcsym] Downloading xcsym (first launch)..." >&2
-    if curl -fL --max-time 60 -o "$tmp" "$url" 2>/dev/null; then
-        chmod +x "$tmp"
-        mv "$tmp" "$BINARY"
-        return 0
+    version="$(plutil -extract version raw -o - "${PLUGIN_ROOT}/.claude-plugin/plugin.json" 2>/dev/null)" || version=""
+    expected="$(cat "${LAUNCHER_DIR}/xcsym.sha256" 2>/dev/null)" || expected=""
+    if [[ -z "$version" || ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "[xcsym] Not downloading xcsym: ${PLUGIN_ROOT} lacks the version in .claude-plugin/plugin.json or the checksum in launcher/xcsym.sha256. Install the plugin again." >&2
+        return 1
     fi
+    url="https://github.com/mrinaldhillon/xcsym/releases/download/v${version}/xcsym"
 
-    rm -f "$tmp"
-    echo "[xcsym] Download failed: $url" >&2
-    echo "[xcsym] Run /xcsym:setup to build from source as a fallback." >&2
-    return 1
+    echo "[xcsym] Downloading xcsym ${version} (first launch)..." >&2
+    if ! curl -fsSL --max-time 60 -o "$tmp" "$url"; then
+        rm -f "$tmp"
+        echo "[xcsym] Download failed: $url" >&2
+        echo "[xcsym] A version released minutes ago may not have its program yet: start a new session, or run /xcsym:setup to build from source." >&2
+        return 1
+    fi
+    actual="$(shasum -a 256 "$tmp" | cut -d' ' -f1)"
+    if [[ "$actual" != "$expected" ]]; then
+        rm -f "$tmp"
+        echo "[xcsym] Not starting the download: its checksum is not the one xcsym ${version} was released with." >&2
+        echo "[xcsym] $url: got $actual, expected $expected" >&2
+        return 1
+    fi
+    chmod +x "$tmp"
+    mv "$tmp" "$BINARY"
 }
 
 # The released binary is arm64 only; say so instead of failing in exec.

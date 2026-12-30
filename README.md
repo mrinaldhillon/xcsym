@@ -44,9 +44,9 @@ claude plugin marketplace add mrinaldhillon/xcsym
 claude plugin install xcsym@xcsym
 ```
 
-First run downloads the matching `xcsym` binary from the GitHub release
-and caches it under the plugin directory — no `npm install`, no manual
-build.
+First run downloads the `xcsym` binary of the same version from its GitHub
+release, checks it against the checksum the plugin was released with, and
+caches it under the plugin directory — no `npm install`, no manual build.
 
 Then, in a Swift project:
 

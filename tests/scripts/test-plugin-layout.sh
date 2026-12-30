@@ -5,7 +5,9 @@
 # bin/ holds only what is meant as a command (xcsym-doctor). The launcher, which
 # would be a command named `run`, and the program it fetches are in launcher/.
 #   1. every path the manifest, a hook, a command or the skill names is there;
-#   2. the launcher finds, links or fetches the program, in launcher/ alone;
+#   2. the launcher finds, links or fetches the program, in launcher/ alone:
+#      the plugin's own version of it, started only with the checksum the
+#      plugin names (launcher/xcsym.sha256);
 #   3. the doctor looks for the program where the launcher puts it.
 #
 # No network: a PATH shim stands in for curl.
@@ -53,13 +55,16 @@ program() {
     printf '#!/usr/bin/env bash\necho "%s $*"\n' "$2" > "$1"
     chmod +x "$1"
 }
-# plugin <name>: a copy of the shipped scripts, without a program.
+checksum() { shasum -a 256 "$1" | cut -d' ' -f1; }
+# plugin <name>: a copy of the shipped scripts, without a program. The checksum
+# it names is that of the stand-in the shim below hands out.
 plugin() {
     mkdir -p "$root/$1"
-    (cd "$ROOT" && git ls-files -co --exclude-standard bin launcher) | while IFS= read -r f; do
+    (cd "$ROOT" && git ls-files -co --exclude-standard bin launcher .claude-plugin) | while IFS= read -r f; do
         mkdir -p "$root/$1/$(dirname "$f")"
         [[ -e "$ROOT/$f" ]] && cp "$ROOT/$f" "$root/$1/$f"
     done
+    checksum "$root/asset" > "$root/$1/launcher/xcsym.sha256"
     printf '%s' "$root/$1"
 }
 shim="$root/shim"
@@ -81,9 +86,27 @@ p=$(plugin fetch)
 [[ "$(launch "$p")" == "fetched --flag" ]] || fail "the launcher did not fetch and start the program"
 [[ -x "$p/launcher/xcsym" ]] || fail "the fetched program is not at launcher/xcsym"
 [[ "$(ls "$p/bin")" == xcsym-doctor ]] || fail "the launcher left something in bin/: $(ls "$p/bin")"
-[[ "$(ls "$p/launcher" | tr '\n' ' ')" == "run xcsym " ]] || fail "the launcher left something behind: $(ls "$p/launcher")"
+[[ "$(ls "$p/launcher" | tr '\n' ' ')" == "run xcsym xcsym.sha256 " ]] || fail "the launcher left something behind: $(ls "$p/launcher")"
 [[ "$(launch "$p")" == "fetched --flag" && "$(wc -l < "$root/urls" | tr -d ' ')" == 1 ]] || fail "the second start fetched again"
 ok 'the launcher fetches the program once, into launcher/'
+
+version=$(plutil -extract version raw -o - "$ROOT/.claude-plugin/plugin.json")
+[[ "$(cat "$root/urls")" == "https://github.com/mrinaldhillon/xcsym/releases/download/v$version/xcsym" ]] ||
+    fail "the launcher did not ask for the plugin's own version, $version: $(cat "$root/urls")"
+ok "the launcher fetches the plugin's own version"
+
+[[ "$(cat "$ROOT/launcher/xcsym.sha256" 2>/dev/null)" =~ ^[0-9a-f]{64}$ ]] || fail "launcher/xcsym.sha256 does not hold one SHA-256 checksum"
+ok 'the plugin names the checksum of its program'
+
+# A release replaced on GitHub, or a download cut short: another file than the
+# one this version of the plugin was released with.
+p=$(plugin other)
+checksum "$root/shim/curl" > "$p/launcher/xcsym.sha256"
+out=$(CLAUDE_PLUGIN_ROOT="$p" PATH="$shim:$PATH" "$p/${server#*/}" --flag </dev/null 2>&1) && fail "the launcher started a program with another checksum: $out"
+case "$out" in *"fetched --flag"*) fail "the launcher ran a program with another checksum" ;; esac
+case "$out" in *"$(checksum "$root/asset")"*) ;; *) fail "the launcher does not say which checksum it got: $out" ;; esac
+[[ "$(ls "$p/launcher" | tr '\n' ' ')" == "run xcsym.sha256 " ]] || fail "the launcher kept the refused file: $(ls "$p/launcher")"
+ok 'the launcher does not start a program with another checksum'
 
 p=$(plugin source)
 program "$p/service/.build/release/xcsym" built

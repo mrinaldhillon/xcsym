@@ -163,7 +163,9 @@ the session state file stays keyed on the raw CWD.
   A release writes its version there and into
   `service/Sources/xcsym/Version.swift`, which the server reports
   (`scripts/set-plugin-version.sh`); `ServerProcessTests` holds them equal.
-  Its `mcpServers` registers the server; `${CLAUDE_PLUGIN_ROOT}` makes the path
+  It also writes the program's SHA-256 into `launcher/xcsym.sha256`, the only
+  download `launcher/run` starts. Never change that file by hand.
+  The manifest's `mcpServers` registers the server; `${CLAUDE_PLUGIN_ROOT}` makes the path
   resolve wherever Claude Code installs the plugin. Not in a `.mcp.json` at the
   root: Claude Code also reads that as this repository's own list of servers,
   starts the server without a plugin around it, and reports that it failed.

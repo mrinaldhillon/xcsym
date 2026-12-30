@@ -19,10 +19,16 @@
 #   5. semantic-release (pinned versions): picks the version from the
 #      Conventional Commits since the last tag, writes it into plugin.json and
 #      Version.swift (scripts/set-plugin-version.sh), repeats step 4 with it,
-#      commits, tags, pushes, and creates the GitHub release
+#      writes the program's checksum into launcher/xcsym.sha256, commits, tags,
+#      pushes, and creates the GitHub release
 #   6. when a version was published: upload `xcsym` (the file launcher/run
 #      downloads) and `xcsym.dSYM.zip` (to read crash reports with), and check
-#      that GitHub's digests match the local ones
+#      that GitHub's digests match the local ones and the released checksum
+#
+# If step 6 fails, the release is out without its program, and new installs
+# cannot start. The clone is then kept, with the built files, and the command
+# that uploads them is printed. Upload those: launcher/run starts only the file
+# whose checksum was released, and a rebuild may not give the same file.
 #
 # Usage:
 #   scripts/release.sh             release, if the commits call for one
@@ -151,8 +157,20 @@ semantic_release() {
 }
 
 upload() {
-    local tag="$1" name local_digest remote_digest
+    local tag="$1"
+    upload_and_compare "$tag" && return 0
+    echo
+    echo "$tag is out without a checked program: new installs cannot start. Upload these files, not a rebuild:"
+    echo "  gh release upload $tag $ASSETS/xcsym $ASSETS/xcsym.dSYM.zip -R $REPO --clobber"
+    return 1
+}
+
+upload_and_compare() {
+    local tag="$1" name local_digest remote_digest released
     no_personal_paths || return 1
+    released=$(git -C "$WORK/repo" show "$tag:launcher/xcsym.sha256") || return 1
+    [[ "$(shasum -a 256 "$ASSETS/xcsym" | cut -d' ' -f1)" == "$released" ]] \
+        || { echo "$ASSETS/xcsym is not the file whose checksum $tag names ($released)"; return 1; }
     gh release upload "$tag" "$ASSETS/xcsym" "$ASSETS/xcsym.dSYM.zip" -R "$REPO" --clobber \
         || return 1
     for name in xcsym xcsym.dSYM.zip; do
@@ -181,7 +199,15 @@ if [[ ! -f "$WORK/repo/.release-version" ]]; then
 fi
 
 VERSION="$(tr -d '[:space:]' < "$WORK/repo/.release-version")"
+# The files stay until GitHub has them: see step 6 above.
+trap - EXIT
+FINAL_LOG="$LOG"
 step "upload v$VERSION" upload "v$VERSION"
+if [[ "$KEEP" == no ]]; then
+    FINAL_LOG="${WORK}.log"
+    mv "$LOG" "$FINAL_LOG"
+    rm -rf "$WORK"
+fi
 printf '\nrelease: published v%s with its arm64 binary. Complete log: %s\n' "$VERSION" "$FINAL_LOG"
 [[ "$KEEP" == yes ]] && echo "clone kept at $WORK/repo"
 exit 0

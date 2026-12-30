@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+- The launcher fetches the program released with the plugin's own version, no
+  longer the latest one, and starts it only if its SHA-256 is the one that
+  version was released with (`launcher/xcsym.sha256`). When a download fails or
+  is refused, it says why.
+
 ## [1.1.1] - 2026-12-30
 
 ### Changed
