@@ -397,8 +397,7 @@ was classified. Known codes:
   whose name Swift leaves out of its cases' names: renaming it renames those.
 - `range_end_computed_unverified` — identifier byte length could
   not be verified (operators, subscripts, labels).
-- `sdk_symbol`, `synthesized_symbol`,
-  `compile_commands_missing`, `file_newer_than_unit` — additional
+- `sdk_symbol`, `synthesized_symbol`, `file_newer_than_unit` — additional
   downgrade annotations.
 
 ### Warnings
@@ -428,12 +427,10 @@ reconciliation. Common codes:
 - `new_name_in_use` — the new name already stands in a file the plan edits. If
   it is another symbol or a local name there, the renamed one can be taken for
   it, and the code may still build.
-- `compile_commands_missing` — `.xcodeproj` workspace lacks
-  `compile_commands.json` or `buildServer.json`.
-- `sourcekit_lsp_needs_compile_commands` — .xcodeproj + LSP returned empty.
-
-Run `./bin/xcsym-doctor --install` to install `xcode-build-server`
-and wire up `compile_commands.json` for the current project.
+- `sourcekit_lsp_needs_compile_commands` — LSP answered with zero locations
+  in an Xcode project that has no `compile_commands.json` or
+  `buildServer.json`, where it finds an app target's build settings. The plan
+  holds without it: a green range had the old name read in the source.
 
 ---
 

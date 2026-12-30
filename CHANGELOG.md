@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   version was released with (`launcher/xcsym.sha256`). When a download fails or
   is refused, it says why.
 
+### Changed
+- `xcsym-doctor` no longer fails an Xcode app project for lacking a
+  `compile_commands.json` or `buildServer.json`, which no tool needs. Its
+  `--install` option, which fetched `xcode-build-server` with Homebrew, is gone.
+- `plan_rename` no longer adds `compile_commands_missing` to every plan of an
+  Xcode project. When sourcekit-lsp finds nothing there,
+  `sourcekit_lsp_needs_compile_commands` says why.
+
 ## [1.1.1] - 2026-12-30
 
 ### Changed

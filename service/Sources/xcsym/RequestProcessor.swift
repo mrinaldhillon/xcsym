@@ -314,12 +314,6 @@ extension RequestProcessor {
             )
         }
 
-        let diagnostics = WorkspaceDiagnostics(root: workspaceRoot)
-        var projectWarnings: [RenameWarning] = []
-        if diagnostics.isXcodeProject, !diagnostics.hasBuildServerBridge {
-            projectWarnings.append(.compileCommandsMissing)
-        }
-
         let client: LSPClient
         do {
             client = try await lspClient(for: workspaceRoot)
@@ -330,7 +324,7 @@ extension RequestProcessor {
             ))
             return withWarnings(
                 RenamePlanner.reconcile(plan, with: [], lspConsulted: false),
-                appending: projectWarnings + [code]
+                appending: [code]
             )
         }
 
@@ -338,9 +332,10 @@ extension RequestProcessor {
             let lspRefs = try await queryReferences(
                 client: client, workspaceRoot: workspaceRoot, def: def
             )
-            var extras = projectWarnings
-            // Empty-from-Xcode-project is the classic "no build context"
-            // case — point the user at xcode-build-server.
+            var extras: [RenameWarning] = []
+            // Empty from an Xcode project is the usual "no build settings"
+            // case: say why, not only that nothing was confirmed.
+            let diagnostics = WorkspaceDiagnostics(root: workspaceRoot)
             if lspRefs.isEmpty, diagnostics.isXcodeProject, !diagnostics.hasBuildServerBridge {
                 extras.append(.sourcekitLspNeedsCompileCommands)
             }
@@ -353,7 +348,7 @@ extension RequestProcessor {
             ))
             return withWarnings(
                 RenamePlanner.reconcile(plan, with: [], lspConsulted: false),
-                appending: projectWarnings + [code]
+                appending: [code]
             )
         }
     }
@@ -637,9 +632,9 @@ extension RequestProcessor {
 /// for the build-context bridge that sourcekit-lsp needs to answer
 /// semantic queries. A `.xcodeproj`/`.xcworkspace` without a
 /// `compile_commands.json` or `buildServer.json` at the root is the
-/// canonical "LSP will return empty" configuration — we surface it as
-/// a `compile_commands_missing` warning so users can install
-/// xcode-build-server instead of wondering why ranges aren't verified.
+/// canonical "LSP will return empty" configuration: an empty answer there
+/// gets a `sourcekit_lsp_needs_compile_commands` warning. The plan does not
+/// need that file: a green range had the old name read in the source.
 struct WorkspaceDiagnostics {
     let isXcodeProject: Bool
     let hasBuildServerBridge: Bool

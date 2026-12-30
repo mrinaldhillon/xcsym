@@ -8,7 +8,8 @@
 #   2. the launcher finds, links or fetches the program, in launcher/ alone:
 #      the plugin's own version of it, started only with the checksum the
 #      plugin names (launcher/xcsym.sha256);
-#   3. the doctor looks for the program where the launcher puts it.
+#   3. the doctor looks for the program where the launcher puts it, and passes
+#      a healthy app project.
 #
 # No network: a PATH shim stands in for curl.
 #
@@ -131,5 +132,21 @@ p="$root/fetch"
 case "$(doctor "$p")" in *"OK ]"*"$p/launcher/xcsym"*) ;; *) fail "the doctor does not see the program the launcher fetched" ;; esac
 case "$(doctor "$(plugin none)")" in *"No xcsym binary yet"*) ;; *) fail "the doctor does not say that the program is missing" ;; esac
 ok 'the doctor looks where the launcher puts the program'
+
+# An app project as Xcode leaves it after a build: its container is in the
+# default place, names the project, and holds an index newer than the source.
+home="$(cd "$root" && pwd -P)/home"
+app="$home/App/App.xcodeproj"
+container="$home/Library/Developer/Xcode/DerivedData/App-abc"
+mkdir -p "$app" "$container/Index.noindex/DataStore/v5/units"
+echo 'let one = 1' > "$home/App/One.swift"
+touch -t 202001010000 "$home/App/One.swift"
+touch "$container/Index.noindex/DataStore/v5/units/One.o"
+plutil -create xml1 "$container/info.plist"
+plutil -insert WorkspacePath -string "$app" "$container/info.plist"
+out=$(env -u CLAUDE_PLUGIN_ROOT HOME="$home" bash "$p/bin/xcsym-doctor" --project "$app" 2>&1)
+status=$?
+[[ "$status" == 0 ]] || fail "the doctor fails a healthy app project: $out"
+ok 'the doctor passes a healthy app project'
 
 printf '\nAll %d plugin-layout checks passed.\n' "$PASS"

@@ -801,7 +801,6 @@ enum RenameWarning: String, Codable, Equatable {
     case sourcekitLspProtocolError = "sourcekit_lsp_protocol_error"
     case sourcekitLspError = "sourcekit_lsp_error"
     case sourcekitLspNeedsCompileCommands = "sourcekit_lsp_needs_compile_commands"
-    case compileCommandsMissing = "compile_commands_missing"
     case lspFileReadFailed = "lsp_file_read_failed"
     /// The old name appears in Swift files the index has no unit for; the
     /// plan cannot include uses there.
@@ -831,7 +830,6 @@ enum RenameReason: String, Codable {
     case nameNotChecked = "name_not_checked"
     case sdkSymbol = "sdk_symbol"
     case rangeEndComputedUnverified = "range_end_computed_unverified"
-    case compileCommandsMissing = "compile_commands_missing"
     case synthesizedSymbol = "synthesized_symbol"
 }
 
