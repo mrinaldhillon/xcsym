@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- The tools work in plan mode, for the session and for its Plan agent. Claude
+  Code refused them there ("Cannot call ... while in plan mode"), as none was
+  marked read-only (`readOnlyHint`). All eight are now.
+
+## [1.0.0] - 2026-12-30
+
 The first release under the name `xcsym`. It behaves as release 3.0.1 of the
 fork it continues from,
 [mrinaldhillon/claude-xcindex](https://github.com/mrinaldhillon/claude-xcindex),

@@ -11,6 +11,12 @@ All tools accept the same `projectPath` / `indexStorePath` pair for
 locating the index; the section below covers those once and the
 per-tool sections don't repeat them.
 
+Every tool is marked read-only (`readOnlyHint` in `tools/list`), which Claude
+Code asks for before it lets a tool run in plan mode: none edits a source file
+or a project. What they write is cache: the server's own database,
+and, when `plan_rename` asks sourcekit-lsp, that server's index in a package's
+`.build/index-build`.
+
 ## Locating the index
 
 Every tool needs to find the `Index.noindex/DataStore` directory

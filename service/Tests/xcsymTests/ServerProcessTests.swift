@@ -44,6 +44,23 @@ struct ServerProcessTests {
         let info = try #require(result["serverInfo"] as? [String: Any])
         #expect(info["version"] as? String == plugin["version"] as? String)
     }
+
+    /// In plan mode Claude Code refuses a tool without this mark ("Cannot call
+    /// ... while in plan mode"), so its Plan agent could not use the index.
+    @Test("every tool is marked read-only")
+    func marksEveryToolReadOnly() throws {
+        let server = try RunningServer()
+        defer { server.process.terminate() }
+        _ = try server.initialize()
+        let answer = try server.listTools()
+        let result = try #require(answer["result"] as? [String: Any])
+        let tools = try #require(result["tools"] as? [[String: Any]])
+        #expect(tools.count == 8)
+        for tool in tools {
+            let annotations = tool["annotations"] as? [String: Any]
+            #expect(annotations?["readOnlyHint"] as? Bool == true, "\(tool["name"] ?? "a tool without a name")")
+        }
+    }
 }
 
 /// The built `xcsym`, running in an empty folder: no project, no index.
@@ -78,7 +95,21 @@ private final class RunningServer {
     func initialize() throws -> [String: Any] {
         let request = #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":"#
             + #"{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#
-        try input.fileHandleForWriting.write(contentsOf: Data((request + "\n").utf8))
+        return try answer(to: [request])
+    }
+
+    /// Sends `tools/list`, after `initialize`, and returns the server's answer.
+    func listTools() throws -> [String: Any] {
+        try answer(to: [
+            #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#
+        ])
+    }
+
+    /// Writes the messages, one line each, and reads the one line that answers.
+    private func answer(to messages: [String]) throws -> [String: Any] {
+        let lines = messages.map { $0 + "\n" }.joined()
+        try input.fileHandleForWriting.write(contentsOf: Data(lines.utf8))
         var line = Data()
         while !line.contains(UInt8(ascii: "\n")) {
             let part = output.fileHandleForReading.availableData

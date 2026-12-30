@@ -94,6 +94,12 @@ private enum ToolDefinitions {
         planRename
     ]
 
+    /// No tool edits a source file or a project. What is written is cache: the
+    /// server's own database, and, when `plan_rename` asks sourcekit-lsp, that
+    /// server's index in a package's `.build/index-build`. A tool that edits
+    /// must not carry this mark.
+    private static let readOnly = Tool.Annotations(readOnlyHint: true)
+
     static let findReferences = Tool(
         name: "find_references",
         description: "Find the occurrences of a Swift/ObjC symbol in Xcode's index (and a local package's " +
@@ -124,7 +130,8 @@ private enum ToolDefinitions {
                     min: 1, max: 500, default: 100
                 )
             ]
-        )
+        ),
+        annotations: readOnly
     )
 
     static let findSymbol = Tool(
@@ -145,7 +152,8 @@ private enum ToolDefinitions {
                 "indexStorePath": Schema.projectParams["indexStorePath"]!
             ],
             required: ["symbolName"]
-        )
+        ),
+        annotations: readOnly
     )
 
     static let findDefinition = Tool(
@@ -160,7 +168,8 @@ private enum ToolDefinitions {
                 "indexStorePath": Schema.projectParams["indexStorePath"]!
             ],
             required: ["usr"]
-        )
+        ),
+        annotations: readOnly
     )
 
     static let findOverrides = Tool(
@@ -177,7 +186,8 @@ private enum ToolDefinitions {
                 "indexStorePath": Schema.projectParams["indexStorePath"]!
             ],
             required: ["usr"]
-        )
+        ),
+        annotations: readOnly
     )
 
     static let findConformances = Tool(
@@ -193,7 +203,8 @@ private enum ToolDefinitions {
                 "indexStorePath": Schema.projectParams["indexStorePath"]!
             ],
             required: ["usr"]
-        )
+        ),
+        annotations: readOnly
     )
 
     static let blastRadius = Tool(
@@ -214,7 +225,8 @@ private enum ToolDefinitions {
                 "indexStorePath": Schema.projectParams["indexStorePath"]!
             ],
             required: ["filePath"]
-        )
+        ),
+        annotations: readOnly
     )
 
     static let status = Tool(
@@ -232,7 +244,8 @@ private enum ToolDefinitions {
                 "projectPath": Schema.projectParams["projectPath"]!,
                 "indexStorePath": Schema.projectParams["indexStorePath"]!
             ]
-        )
+        ),
+        annotations: readOnly
     )
 
     static let usrDescription =
@@ -274,7 +287,8 @@ private enum ToolDefinitions {
                 )
             ],
             required: ["usr", "newName"]
-        )
+        ),
+        annotations: readOnly
     )
 }
 
