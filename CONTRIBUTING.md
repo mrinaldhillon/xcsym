@@ -111,7 +111,7 @@ for correctness.
 ## How to add a new MCP tool
 
 Every tool is plumbed through four places — keep them in sync. See
-`CLAUDE.md` for the architectural context; this is the mechanical
+`.claude/CLAUDE.md` for the architectural context; this is the mechanical
 checklist.
 
 1. **Register the tool schema.**

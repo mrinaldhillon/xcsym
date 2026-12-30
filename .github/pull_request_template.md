@@ -32,5 +32,5 @@ Thanks for contributing to xcsym!
 - [ ] `make ci` passes locally; its step summary is pasted below.
   (GitHub Actions is off for this repository: CI runs on your Mac.)
 - [ ] `CHANGELOG.md`'s `[Unreleased]` section updated if user-visible.
-- [ ] Docs updated (`README.md`, `CLAUDE.md`, or `docs/`) if applicable.
+- [ ] Docs updated (`README.md`, `.claude/CLAUDE.md`, or `docs/`) if applicable.
 - [ ] No new telemetry, analytics, or remote pings added (this plugin is local-only by design).
