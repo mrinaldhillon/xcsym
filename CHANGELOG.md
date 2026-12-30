@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-30
+
 ### Added
 - The server gives Claude Code instructions: what the tools answer, which to call
   first, and when a word search is needed too. A session has them at its start,
