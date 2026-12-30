@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Bootstrap xcsym in the current project — verifies the Swift binary, locates the Xcode project, optionally builds it so the symbol index is populated, then smoke-tests the MCP tools.
+description: Set up xcsym for the current project. Checks the program, the Xcode project and its index, and builds the project if you agree.
 allowed-tools:
   - Bash
   - Glob
@@ -10,95 +10,24 @@ allowed-tools:
   - mcp__plugin_xcsym_xcsym__status
 ---
 
-Run the xcsym setup sequence for the current working directory. Walk
-through each step in order, reporting progress between steps. Stop and
-ask the user before any xcodebuild invocation.
+Set up xcsym for the project in the current folder. Ask before any `xcodebuild build`.
 
-## 1. Verify the Swift binary
-
-Check that `${CLAUDE_PLUGIN_ROOT}/launcher/xcsym` exists and is executable.
-If it doesn't, run `${CLAUDE_PLUGIN_ROOT}/launcher/run </dev/null` once to let
-the launcher download or symlink the binary (it exits cleanly after
-spawning its subprocess with an immediate EOF on stdin). If download
-fails and the repo contains `service/Package.swift`, offer to fall back
-to `cd service && swift build -c release` and report the built path.
-
-If no binary can be obtained, stop here and tell the user what's
-missing (network, Swift toolchain, or a valid release for their
-plugin version).
-
-## 2. Diagnostic scan
-
-Find the Xcode project in the current working directory. Prefer
-`.xcworkspace` over `.xcodeproj`; look in the cwd and one level up;
-skip `*/Pods/*` and `*/.git/*` paths. This mirrors the detection logic
-in `hooks/session-start.sh`.
-
-Resolve the DerivedData directory:
-  - Default: `~/Library/Developer/Xcode/DerivedData/<ProjectName>-*`,
-    most recently modified.
-  - Check for a custom location: `defaults read com.apple.dt.Xcode IDECustomDerivedDataLocation`.
-
-Report:
-  - Project path found (or "none detected").
-  - Index store path (or "index store not present").
-  - Last-build timestamp, if the index exists.
-  - Any source files with mtime newer than the index.
-
-## 3. Decide whether to build
-
-If no `.xcodeproj` / `.xcworkspace` was found, stop — there's nothing to
-build. Confirm the binary works and exit.
-
-If the index exists and is not stale, tell the user xcsym is ready and
-offer to skip the build. Only proceed if they want to force a rebuild.
-
-If the index is missing or stale, use AskUserQuestion to confirm before
-invoking xcodebuild — building can take minutes and uses significant CPU.
-Offer two options:
-  - "Build all schemes now" (recommended if the user just cloned or hasn't
-    built recently).
-  - "Skip — I'll build in Xcode myself."
-
-## 4. Build schemes
-
-If the user confirms:
-
-  - `xcodebuild -list -project <found>` (or `-workspace`). Parse the
-    "Schemes:" block; one scheme per line, trim whitespace.
-  - For each scheme, detect its primary platform:
-    `xcodebuild -showBuildSettings -scheme <s> -project <found> 2>/dev/null | grep SUPPORTED_PLATFORMS`.
-    Pick the first value. Choose a destination:
-      - `macosx` → `-destination 'generic/platform=macOS'`
-      - `iphoneos` / `iphonesimulator` → `-destination 'generic/platform=iOS Simulator'`
-      - `watchos*` → `-destination 'generic/platform=watchOS Simulator'`
-      - `appletvos*` → `-destination 'generic/platform=tvOS Simulator'`
-      - otherwise skip with a note
-  - Build each scheme: `xcodebuild build -scheme <s> [-project|-workspace] <path> -destination '<d>' -quiet`.
-    Stream output. If a build fails, stop and report which scheme broke
-    with the last ~20 lines of output.
-
-Test schemes (suffix "Tests") are usually covered by the primary scheme
-— skip any scheme whose name ends in "Tests" to avoid redundant builds,
-unless the user explicitly asks for them.
-
-## 5. Smoke test
-
-Call the `status` tool from the xcsym MCP server (`mcp__xcsym__status`,
-or `mcp__plugin_xcsym_xcsym__status` under a plugin install) with the
-resolved project path. Confirm it returns a sensible
-`indexStorePath` and a recent `indexMtime`.
-
-If status succeeds, print a summary:
-
-```
-✅ xcsym ready for <ProjectName>
-   Index: <path>
-   Last built: <mtime>
-   Tools available: mcp__xcsym__find_symbol, mcp__xcsym__find_references, etc.
-   (or the mcp__plugin_xcsym_xcsym__* siblings under a plugin install)
-```
-
-If status fails, report the error and suggest next steps — most often
-this means the build completed but the index hasn't been written to disk
-yet; wait a few seconds and retry.
+1. **Program.** If `${CLAUDE_PLUGIN_ROOT}/launcher/xcsym` is missing or not executable, run
+   `${CLAUDE_PLUGIN_ROOT}/launcher/run </dev/null` once, which fetches it and exits. If that
+   fails, offer `swift build -c release` in the folder of
+   `${CLAUDE_PLUGIN_ROOT}/service/Package.swift`, then run the launcher again. Without a
+   program, stop and say what is missing.
+2. **Project and index.** Run `${CLAUDE_PLUGIN_ROOT}/bin/xcsym-doctor` and report the project,
+   the index and its date, the files newer than it, and any failed check. If it finds no
+   project, stop. For another project, pass `--project <path>`.
+3. **Build.** Only when the index is missing or older than some files, or when asked. Let the
+   user choose first: build all schemes now, which can take minutes, or build in Xcode.
+   - `xcodebuild -list`, with `-project` or `-workspace`, gives the schemes. Skip those that
+     end in "Tests".
+   - The first of `SUPPORTED_PLATFORMS` in `xcodebuild -showBuildSettings -scheme <scheme>`
+     gives the destination: `generic/platform=` and `macOS`, `iOS Simulator`,
+     `watchOS Simulator` or `tvOS Simulator`. Skip a scheme for another platform, and say so.
+   - `xcodebuild build -scheme <scheme> -destination <destination> -quiet` for each. If one
+     fails, stop, name it and show the last 20 lines.
+4. **Try it.** Call xcsym's `status` tool with the project's path, and report the index's path
+   and date. Right after a build the index may not be written yet: try once more.

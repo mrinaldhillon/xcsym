@@ -35,8 +35,8 @@ will exist and `xcsym` can read it.
 Expected if you've been editing. Xcode re-indexes changed files on its own
 while the project is open, or on a build in Xcode or with `xcodebuild`. A
 file only a local package's own index holds (its tests, when the app's
-scheme does not build them) is re-indexed by `swift build --build-tests` in
-the package, or by a language server started after the change. Until then,
+scheme does not build them) is re-indexed by a language server, or by
+`swift build --build-tests` in the package. Until then,
 answers name the files that changed after the index last read them, and
 `status` lists them, marking the package's own.
 

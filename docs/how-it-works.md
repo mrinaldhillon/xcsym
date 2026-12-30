@@ -57,8 +57,8 @@ Xcode re-indexes edited files on its own while the project is open, and on
 a build, in the app or with `xcodebuild` (which writes the same store,
 following the same DerivedData location). A local package's own index is
 re-indexed by `swift build --build-tests` in the package, or by a language
-server (sourcekit-lsp) that starts after the change; a running one
-re-indexes only the files its client reports changed. Until then, the
+server (sourcekit-lsp): when it starts, and while it runs, for each file its
+client tells it has changed. Until then, the
 index holds a file's older lines. `xcsym` never builds; it says which
 files are behind, and what re-indexes each.
 
@@ -75,8 +75,8 @@ newer unit, with nothing to reset between sessions.
 
   For a file only a package's own index holds (its tests, in a project
   whose Xcode scheme does not build them), the note says instead: "until
-  the package's index is rebuilt: `swift build --build-tests` in that
-  package, or a language server started after the change". `status` marks
+  a language server or `swift build --build-tests` in that package updates
+  its index". `status` marks
   those files `(package's own index)`.
 
 - `status` lists every stale file the index answers for.

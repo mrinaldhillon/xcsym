@@ -47,6 +47,7 @@ struct StalenessTests {
         // A `swift build` store: the package's own index, so the note names
         // the package's build as what re-indexes it (2.2.6).
         #expect(stale.contains("Changed since the index last read them, in a package's own index: UserService.swift"))
+        #expect(stale.contains("may be off until a language server or `swift build --build-tests` in that package updates its index."))
 
         let status = await Self.text(Dispatcher.handle(
             name: "status", arguments: ["indexStorePath": .string(built.storePath)], processor: processor

@@ -6,10 +6,25 @@ import MCP
 enum XcsymServer {
     static let name = "xcsym"
 
+    /// What a session reads before it has seen any tool's description: Claude
+    /// Code loads only these and the tools' names at the start.
+    static let instructions = """
+    To find where a Swift or Objective-C symbol is declared, who uses it, what overrides it or conforms to it, or \
+    what a change to a file affects, use these tools first, before a text search. They answer from Xcode's index \
+    of the project.
+
+    Start with find_symbol: the other tools take the usr it returns, and blast_radius a file. An answer says \
+    which files the index misses or has an old version of.
+
+    Before a rename, a deletion or a signature change, load the skill xcsym:swift-symbols: the name also needs \
+    a word search then.
+    """
+
     static func makeServer() -> Server {
         Server(
             name: name,
             version: pluginVersion,
+            instructions: instructions,
             capabilities: .init(tools: .init(listChanged: false))
         )
     }
@@ -67,14 +82,11 @@ private enum Schema {
     static var projectParams: [String: Value] {
         [
             "projectPath": string(
-                "Absolute path to the .xcodeproj or .xcworkspace file, or the " +
-                    "directory containing it. " +
-                    "Used to locate DerivedData automatically. " +
-                    "Omit if you supply indexStorePath directly."
+                "Absolute path of the .xcodeproj, the .xcworkspace or the folder that holds it, in the " +
+                    "checkout you work in. Not needed with indexStorePath."
             ),
             "indexStorePath": string(
-                "Absolute path to the IndexStore DataStore directory. " +
-                    "Overrides projectPath. Use status to find this path."
+                "Absolute path of the index's DataStore folder, as status gives it. Overrides projectPath."
             )
         ]
     }
@@ -102,31 +114,25 @@ private enum ToolDefinitions {
 
     static let findReferences = Tool(
         name: "find_references",
-        description: "Find the occurrences of a Swift/ObjC symbol in Xcode's index (and a local package's " +
-            "own), each with file+line+column+role. Pass usr (from find_symbol) for exactly one " +
-            "symbol. A symbolName matches every symbol with that name, in any type or module, and a " +
-            "function of the project by its bare name whatever its labels (the SDK's by its full name); " +
-            "the answer groups the rows by symbol, " +
-            "saying how many there are. The answer also names files " +
-            "the index has no unit for that mention the name, and, for one symbol, the places in the source " +
-            "where the index has none. For reading who uses a symbol, the answer " +
-            "is enough; before a rename, a deletion or a signature change, also word-search the name.",
+        description: "List where a Swift or Objective-C symbol is used: file, line, column and role. Pass usr, from " +
+            "find_symbol, for exactly one symbol. A symbolName matches every symbol of that name, in any type or " +
+            "module, and the answer groups the rows by symbol. It also names the files that mention the name and " +
+            "that the index has nothing for, and the places where the source has the name and the index no symbol. " +
+            "Enough for reading who uses a symbol; a rename, a deletion or a signature change also needs a word " +
+            "search of the name.",
         inputSchema: Schema.object(
             properties: [
                 "usr": Schema.string(
-                    "USR of exactly one symbol, from find_symbol. Takes precedence over symbolName."
+                    "The symbol's USR, from find_symbol. Overrides symbolName."
                 ),
                 "symbolName": Schema.string(
-                    "Name of the symbol (e.g. 'UserService', 'fetchUser', 'fetchUser(id:)'). Case-sensitive. " +
-                        "A bare name matches every symbol of that name and the project's functions with any " +
-                        "labels (the SDK's by their full name); with labels, only that function. Use the " +
-                        "declaration name, not a qualified path."
+                    "Case-sensitive name without its type: 'UserService', 'fetchUser', 'fetchUser(id:)'. A bare name " +
+                        "also matches the project's functions with any labels; one of the SDK's needs its labels."
                 ),
                 "projectPath": Schema.projectParams["projectPath"]!,
                 "indexStorePath": Schema.projectParams["indexStorePath"]!,
                 "maxResults": Schema.integer(
-                    "Cap on the number of occurrences returned (default 100, max 500). " +
-                        "For very common symbols, increase only if you need the full picture.",
+                    "Most occurrences to return.",
                     min: 1, max: 500, default: 100
                 )
             ]
@@ -136,17 +142,14 @@ private enum ToolDefinitions {
 
     static let findSymbol = Tool(
         name: "find_symbol",
-        description: "Look up a symbol by name and return its kind, language, USR, and definition location. " +
-            "Use this BEFORE find_references or find_definition to disambiguate " +
-            "overloaded names (e.g. multiple types named 'Delegate' in different modules). " +
-            "Returns one result per distinct symbol of that name; a bare name also matches the project's " +
-            "functions and enum cases stored with labels ('fetchUser' finds 'fetchUser(id:)'), and says how " +
-            "many of the SDK's it left out.",
+        description: "Find the project's symbols of a name: kind, language, USR and where each is declared. Call it first: " +
+            "the other tools take the USR, and several symbols can share a name. For a symbol of the SDK, pass its " +
+            "name to find_references.",
         inputSchema: Schema.object(
             properties: [
                 "symbolName": Schema.string(
-                    "Whole symbol name to look up (case-sensitive), a function with or without its labels. " +
-                        "E.g. 'URLSession', 'fetchUser', 'fetchUser(id:)'."
+                    "Whole name, case-sensitive, a function with or without its labels: 'UserService', 'fetchUser', " +
+                        "'fetchUser(id:)'."
                 ),
                 "projectPath": Schema.projectParams["projectPath"]!,
                 "indexStorePath": Schema.projectParams["indexStorePath"]!
@@ -158,9 +161,7 @@ private enum ToolDefinitions {
 
     static let findDefinition = Tool(
         name: "find_definition",
-        description: "Return the canonical definition site (file + line) for a symbol identified by USR. " +
-            "Use after find_symbol to jump to the declaration. " +
-            "More precise than text search because it uses the semantic USR, not the symbol name.",
+        description: "Return where the symbol of a USR is declared: file, line and column.",
         inputSchema: Schema.object(
             properties: [
                 "usr": Schema.string(usrDescription),
@@ -174,11 +175,10 @@ private enum ToolDefinitions {
 
     static let findOverrides = Tool(
         name: "find_overrides",
-        description: "Find every override of a method or property, at every level, or every " +
-            "implementation of a protocol's requirement, each with its USR; and what the symbol itself " +
-            "overrides or implements. All of them change together in a rename or a signature change, " +
-            "and each is a symbol of its own: find_references by one's USR leaves out the callers of " +
-            "the others. Pass the USR from find_symbol.",
+        description: "Find every override of a method or property, or every implementation of a protocol's requirement, at " +
+            "every level, each with its USR, and what the symbol itself overrides or implements. All of them change " +
+            "together in a rename or a signature change. Each is a symbol of its own: find_references for one leaves " +
+            "out the callers of the others.",
         inputSchema: Schema.object(
             properties: [
                 "usr": Schema.string(usrDescription),
@@ -192,10 +192,8 @@ private enum ToolDefinitions {
 
     static let findConformances = Tool(
         name: "find_conformances",
-        description: "Find all types that conform to a Swift protocol. " +
-            "Pass the protocol's USR from find_symbol. " +
-            "More reliable than searching for ': ProtocolName' in source — handles type aliases and " +
-            "retroactive conformances declared in other files.",
+        description: "Find the types that conform to a Swift protocol, also through a type alias or in an extension in " +
+            "another file.",
         inputSchema: Schema.object(
             properties: [
                 "usr": Schema.string(usrDescription),
@@ -209,17 +207,13 @@ private enum ToolDefinitions {
 
     static let blastRadius = Tool(
         name: "blast_radius",
-        description: "Given a source file path, return the minimal set of files you need to read before " +
-            "editing it: direct dependents (files that call its symbols), one hop of transitive " +
-            "callers, and the covering test files. " +
-            "Call this BEFORE reading files when the user asks 'what does this file affect?' or " +
-            "before making changes to a shared utility. " +
-            "Avoids reading the entire codebase — just the relevant slice.",
+        description: "List the files that depend on a source file: those that use its symbols, their callers one step " +
+            "further, and the tests that cover it. Use it for 'what does this file affect?' and before changing " +
+            "shared code.",
         inputSchema: Schema.object(
             properties: [
                 "filePath": Schema.string(
-                    "Absolute path to the Swift/ObjC source file to analyse. " +
-                        "E.g. '/Users/me/MyApp/Sources/AuthService.swift'."
+                    "Absolute path of the Swift or Objective-C source file."
                 ),
                 "projectPath": Schema.projectParams["projectPath"]!,
                 "indexStorePath": Schema.projectParams["indexStorePath"]!
@@ -231,14 +225,9 @@ private enum ToolDefinitions {
 
     static let status = Tool(
         name: "status",
-        description: "Check the freshness of the Xcode index for a project. " +
-            "Returns the index store path, its last write, and every indexed source file that " +
-            "changed after the index last read it (decided per file from the index's own unit " +
-            "dates, whoever changed the file), and, with projectPath, the Swift files under the " +
-            "project that have no index unit (outside every built target), whose uses no answer " +
-            "can include. " +
-            "Call this first if you suspect the index is stale, or at session start when working " +
-            "on a large Swift project.",
+        description: "Check how fresh the whole index is: where it is, when it was last written, every source file that " +
+            "changed after the index last read it and, with projectPath, the Swift files the index has nothing for. " +
+            "The other tools already name such files where an answer depends on them.",
         inputSchema: Schema.object(
             properties: [
                 "projectPath": Schema.projectParams["projectPath"]!,
@@ -249,40 +238,27 @@ private enum ToolDefinitions {
     )
 
     static let usrDescription =
-        "Unified Symbol Resolution identifier obtained from find_symbol or " +
-        "find_references (the 'usr' field on any result)."
+        "The symbol's USR, from find_symbol or find_references."
 
     static let planRename = Tool(
         name: "plan_rename",
-        description: "Build a semantic rename plan for a Swift/ObjC symbol. Returns every " +
-            "reference site, with those of its overrides at every level, of what it overrides or " +
-            "implements, and of its coding key, memberwise labels and $name, grouped by confidence tier: " +
-            "green where the old name was read at the range, yellow-disagreement where it could not be " +
-            "checked, was found in the source but not in the index, stands under the other language's name, is also stored data (a Codable key, a raw value, a saved " +
-            "model), or sourcekit-lsp did not report it, red-stale where the old name no longer stands at the range " +
-            "or the file changed after the index last read it. " +
-            "NEVER edits source files; checking ranges with sourcekit-lsp may let it index into " +
-            "the project's .build/index-build. The returned JSON plan is an input for a " +
-            "subsequent sequence of Edit calls. Refuses on invalid identifiers, " +
-            "SDK symbols and what overrides or implements one, synthesized members, parameters, operators, " +
-            "init and subscript, or when XCSYM_DISABLE_PLAN_RENAME=1. Not in any plan: comments and strings, a " +
-            "selector in one too. Word-search the old name, " +
-            "and build.",
+        description: "Plan a rename of a Swift or Objective-C symbol: every place to edit, as JSON, with those of its " +
+            "overrides, of what it implements, and of its coding key, memberwise labels and $name. Edits nothing. " +
+            "Each place has a tier. green: the old name was read there. yellow-disagreement: read it first, its " +
+            "reasons say why. red-stale: the old name is no longer there, or the file changed after the index last " +
+            "read it. Refuses, and says why, for a symbol of the SDK or an override of one, a parameter, an " +
+            "operator, init or subscript. Leaves out comments and strings, also a selector in a string: word-search " +
+            "the old name, and build.",
         inputSchema: Schema.object(
             properties: [
                 "usr": Schema.string(usrDescription),
                 "newName": Schema.string(
-                    "Proposed replacement identifier. Must be a valid Swift identifier: " +
-                        "starts with a letter or underscore, contains only letters, digits, " +
-                        "or underscores, and is not a Swift keyword."
+                    "The new name: a valid Swift identifier, not a keyword."
                 ),
                 "projectPath": Schema.projectParams["projectPath"]!,
                 "indexStorePath": Schema.projectParams["indexStorePath"]!,
                 "maxRanges": Schema.integer(
-                    "Cap on the number of ranges returned (default 500, max 5000). " +
-                        "When the planner produces more, the response's `truncated` " +
-                        "field is true and `summary` still reflects the full counts; " +
-                        "re-invoke with a larger cap if you need the rest.",
+                    "Most places to return. `summary` counts all of them, also when `truncated` is true.",
                     min: 1, max: 5000, default: 500
                 )
             ],
@@ -375,8 +351,8 @@ enum Dispatcher {
     /// kind, name, definition file:line, then the USR. Symbols, references and
     /// implicit references are counted before the rows are cut; the rows come
     /// in the order given (exact matches first, `RequestProcessor.handleFindRefs`).
-    /// An implicit row (generated by the compiler: a macro expansion, an implied
-    /// call) is said not to be a separate use.
+    /// The count says what an implicit row is (generated by the compiler: a macro
+    /// expansion, an implied call); the row itself has only the role.
     static func referenceLines(
         _ occurrences: [OccurrenceResult], limit: Int, name: String, symbols: [SymbolResult]
     ) -> [String] {
@@ -384,14 +360,11 @@ enum Dispatcher {
         let rows = Array(occurrences.prefix(limit))
         let cut = rows.count < total
         func row(_ occ: OccurrenceResult) -> String {
-            let base = "  \(occ.path):\(occ.line):\(occ.column)  [\(occ.roles.joined(separator: ", "))]"
-            return occ.roles.contains("implicit")
-                ? base + "  implicit: generated by the compiler, not written here; not a separate use"
-                : base
+            "  \(occ.path):\(occ.line):\(occ.column)  [\(occ.roles.joined(separator: ", "))]"
         }
         func count(_ rows: [OccurrenceResult]) -> String {
             let implicit = rows.filter { $0.roles.contains("implicit") }.count
-            return implicit == 0 ? "" : " (\(implicit) implicit: not a separate use)"
+            return implicit == 0 ? "" : " (\(implicit) implicit: generated by the compiler, not a separate use)"
         }
         let rowsOf = Dictionary(grouping: occurrences, by: \.usr)
         guard rowsOf.count > 1 else {
@@ -618,8 +591,8 @@ extension Dispatcher {
         guard let places = resp.unindexedUses, !places.isEmpty else { return nil }
         let shown = places.prefix(20).joined(separator: ", ") + (places.count > 20 ? ", …" : "")
         return "The source has '\(RenamePlanner.baseName(of: name))' where the index has no symbol at " +
-            "\(places.count) more place\(places.count == 1 ? "" : "s"): \(shown). Read them: the compiler leaves some " +
-            "uses out (a typed error in a function type) and code under an #if it did not compile."
+            "\(places.count) more place\(places.count == 1 ? "" : "s"): \(shown). Read them: the compiler leaves out " +
+            "some uses, and code under an #if it did not compile."
     }
 }
 
@@ -880,8 +853,8 @@ extension Dispatcher {
     /// What re-indexes a stale file only a package's own store holds. No
     /// platform is named: which one the language server indexes for is its
     /// own setting.
-    static let packageReindexes = "until the package's index is rebuilt: `swift build --build-tests` in that "
-        + "package, or a language server started after the change"
+    static let packageReindexes = "until a language server or `swift build --build-tests` in that package "
+        + "updates its index"
 
     /// The note for files an answer names that changed after the index last
     /// read them, by what re-indexes them, or nil when there are none.

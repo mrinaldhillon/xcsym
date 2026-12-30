@@ -59,6 +59,20 @@ struct ServerProcessTests {
         #expect(info["version"] as? String == plugin["version"] as? String)
     }
 
+    /// Claude Code gives a session these with the names of the tools, before any
+    /// description, and cuts them at 4,096 characters.
+    @Test("the server says what its tools are for")
+    func givesInstructions() throws {
+        let server = try RunningServer()
+        defer { server.process.terminate() }
+        let result = try #require(try server.initialize()["result"] as? [String: Any])
+        let instructions = try #require(result["instructions"] as? String)
+        #expect(instructions.count < 1000)
+        #expect(instructions.contains("find_symbol"))
+        #expect(instructions.contains("the name also needs a word search"))
+        #expect(instructions.contains("xcsym:swift-symbols"))
+    }
+
     /// In plan mode Claude Code refuses a tool without this mark ("Cannot call
     /// ... while in plan mode"), so its Plan agent could not use the index.
     @Test("every tool is marked read-only")
