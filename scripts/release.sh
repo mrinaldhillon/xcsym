@@ -13,7 +13,8 @@
 # Steps:
 #   1. preconditions: gh signed in, npx on PATH, Apple silicon, Xcode 27.3+
 #   2. clone origin's main into a temporary directory
-#   3. scripts/ci.sh in the clone, external fixtures included
+#   3. scripts/ci.sh in the clone, external fixtures included; not with
+#      --skip-ci, for a small fix whose own tests have run
 #   4. scripts/build-release-binary.sh: the arm64 binary, stripped and signed ad
 #      hoc, and its debug names; both hold no path of this Mac's user
 #   5. semantic-release (pinned versions): picks the version from the
@@ -33,6 +34,7 @@
 # Usage:
 #   scripts/release.sh             release, if the commits call for one
 #   scripts/release.sh --dry-run   steps 1-4, then semantic-release --dry-run
+#   scripts/release.sh --skip-ci   leave out step 3
 #   scripts/release.sh --keep      keep the temporary clone (its path is printed)
 #
 # Output: one line per step. A failing step prints its full output. The last
@@ -51,11 +53,13 @@ REPO="mrinaldhillon/xcsym"
 MIN_VERSION="27.3"
 TMP="${TMPDIR:-/tmp}"
 DRY_RUN=no
+SKIP_CI=no
 KEEP=no
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --dry-run) DRY_RUN=yes; shift ;;
+        --skip-ci) SKIP_CI=yes; shift ;;
         --keep) KEEP=yes; shift ;;
         -h|--help) sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "release.sh: unknown argument: $1 (see --help)" >&2; exit 2 ;;
@@ -185,7 +189,11 @@ upload_and_compare() {
 
 step preconditions preconditions
 step clone clone
-step ci "$WORK/repo/scripts/ci.sh" --log "$WORK/ci.log"
+if [[ "$SKIP_CI" == yes ]]; then
+    echo "skip  ci (--skip-ci)"
+else
+    step ci "$WORK/repo/scripts/ci.sh" --log "$WORK/ci.log"
+fi
 step build build_binary
 step semantic-release semantic_release
 
