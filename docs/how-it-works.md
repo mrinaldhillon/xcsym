@@ -1,6 +1,6 @@
 # How it works
 
-This page explains the mental model behind `xcindex`: what the
+This page explains the mental model behind `xcsym`: what the
 index is, how freshness works, and why the tools prefer USRs over
 symbol names.
 
@@ -19,7 +19,7 @@ a string literal. It understands Swift-specific semantics that textual
 tools can't — protocol witnesses, extensions, `@objc` bridging,
 overrides, conformances.
 
-`xcindex` does not build anything and does not maintain its own
+`xcsym` does not build anything and does not maintain its own
 index. It **reads** Xcode's index using Apple's official
 [`indexstore-db`](https://github.com/swiftlang/indexstore-db) library —
 the same library SourceKit-LSP uses.
@@ -37,7 +37,7 @@ ones — and IndexStoreDB answers from every unit it has loaded. Left alone,
 an edited file answers twice, once at its stale lines, and a file that was
 moved away keeps answering at a path that no longer exists.
 
-So `xcindex` chooses the units that answer. It reads each unit's main file,
+So `xcsym` chooses the units that answer. It reads each unit's main file,
 module, output file and write time (indexstore-db's `IndexStore` library),
 and per main file and module registers every unit at least as new as the
 source; when none is, the newest; for a source that no longer exists, none.
@@ -59,7 +59,7 @@ following the same DerivedData location). A local package's own index is
 re-indexed by `swift build --build-tests` in the package, or by a language
 server (sourcekit-lsp) that starts after the change; a running one
 re-indexes only the files its client reports changed. Until then, the
-index holds a file's older lines. `xcindex` never builds; it says which
+index holds a file's older lines. `xcsym` never builds; it says which
 files are behind, and what re-indexes each.
 
 **Per file, from the index's own dates.** A file is *stale* when it changed
@@ -109,9 +109,9 @@ passed): that checkout's DerivedData store and its local packages' stores.
 ## The lookup database
 
 IndexStoreDB builds a lookup database (LMDB) from each store, under
-`xcindex-db-<hash of the store's full path><readable tail>/v13/` in the
+`xcsym-db-<hash of the store's full path><readable tail>/v13/` in the
 per-user temporary folder (`NSTemporaryDirectory()`, `/var/folders/…/T/`;
-on macOS it does not follow a changed `TMPDIR`), or in `XCINDEX_DB_DIR`
+on macOS it does not follow a changed `TMPDIR`), or in `XCSYM_DB_DIR`
 when that is set.
 The hash keeps clones and worktrees of one project apart: their package
 stores all end in `.build/index-build/<triple>/debug/index/store`. Each
@@ -131,7 +131,7 @@ answers from a unit the current one did not choose.
 Xcode indexes what its schemes build. A Swift file outside every target it
 builds has no unit: a local package's test targets, which run only under
 `swift test`, are the common case. Answers cannot include uses in those
-files, so `xcindex` says where they are:
+files, so `xcsym` says where they are:
 
 - `status` lists the Swift files under the project with no unit, by
   directory.
@@ -150,7 +150,7 @@ unit older than its device one. The older units are dropped, so code under
 `#if` that only the other platform compiles is missing from answers, while
 the file reads as current.
 
-`xcindex` names such a file when a dropped platform differs from every
+`xcsym` names such a file when a dropped platform differs from every
 current one in what the file's `#if` and `#elseif` lines test: `os(…)` and
 `canImport(…)` the system, `targetEnvironment(…)` simulator or device,
 `arch(…)` the CPU (the `arm64e` variants count as `arm64`). A file branching
@@ -173,7 +173,7 @@ walk that skips hidden and vendored trees outside a git checkout.
 of its own under `.build`: sourcekit-lsp's background index
 (`.build/index-build/…/index/store`) and `swift build`'s. Its test targets
 are indexed there. With a project root known (`projectPath`, or the
-DerivedData folder's `WorkspacePath`), `xcindex` reads every such store
+DerivedData folder's `WorkspacePath`), `xcsym` reads every such store
 beside Xcode's, and applies the unit rule above across all of them: per
 source file and module, the units at least as new as the file answer
 whichever store holds them, so one store's older unit never answers beside
@@ -237,7 +237,7 @@ read"). The mechanism behind those numbers:
   `CurrentUser`, `userID`, `"user"` in a string literal, `// user`
   in a comment, and `User` in a completely unrelated module. You
   then have to read each file to figure out which hits are real.
-- **`xcindex` returns symbol occurrences.** Each result is a
+- **`xcsym` returns symbol occurrences.** Each result is a
   `(file, line, column, role, USR)` tuple, where `role` tells you
   whether this is a definition, call, read, write, or override.
   Claude reads ±10 lines around each occurrence, not the whole file.

@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "xcindex",
+    name: "xcsym",
     // Floor: Xcode 27.3 (Swift 6.4) on macOS 27.3, Apple silicon only.
     platforms: [.macOS("27.3")],
     dependencies: [
@@ -27,7 +27,7 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
-            name: "xcindex",
+            name: "xcsym",
             dependencies: [
                 .product(name: "IndexStoreDB", package: "indexstore-db"),
                 // Reads the raw store: each unit's output file, main file,
@@ -40,12 +40,12 @@ let package = Package(
                 .product(name: "SwiftParser", package: "swift-syntax"),
                 .product(name: "SwiftSyntax", package: "swift-syntax")
             ],
-            path: "Sources/xcindex"
+            path: "Sources/xcsym"
         ),
         .testTarget(
-            name: "xcindexTests",
-            dependencies: ["xcindex"],
-            path: "Tests/xcindexTests"
+            name: "xcsymTests",
+            dependencies: ["xcsym"],
+            path: "Tests/xcsymTests"
         )
     ]
 )

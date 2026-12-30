@@ -1,5 +1,5 @@
 {
-  "description": "xcindex hooks: index freshness note at session start, and a note on the index's limits when grepping Swift/ObjC source",
+  "description": "xcsym hooks: index freshness note at session start, and a note on the index's limits when grepping Swift/ObjC source",
   "hooks": {
     "SessionStart": [
       {

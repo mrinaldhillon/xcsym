@@ -1,4 +1,4 @@
-# Developer task runner for claude-xcindex.
+# Developer task runner for xcsym.
 #
 # This is the canonical entrypoint for working ON the project. CI runs on
 # the developer's Mac, not on GitHub: `make ci` (scripts/ci.sh) calls these
@@ -16,17 +16,17 @@ help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
 		| awk 'BEGIN {FS = ":.*?## "} {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
-build: ## Release build of the xcindex binary
+build: ## Release build of the xcsym binary
 	./scripts/build.sh
 
-build-debug: ## Debug build of the xcindex binary
+build-debug: ## Debug build of the xcsym binary
 	./scripts/build.sh --debug
 
 test: ## Run the Swift test suite (scratch and databases removed after)
 	./scripts/swift-test.sh --parallel
 
 test_ci: ## Run the Swift test suite without the external fixtures
-	XCINDEX_ALLOW_FIXTURE_SKIP=1 ./scripts/swift-test.sh --parallel
+	XCSYM_ALLOW_FIXTURE_SKIP=1 ./scripts/swift-test.sh --parallel
 
 lint: ## Check formatting with SwiftFormat (no changes)
 	swiftlint . --config .swiftlint.yml && swiftformat --lint .

@@ -362,12 +362,12 @@ t15="$root/tmp15"; mkdir -p "$t15"
 output=$(TMPDIR="$t15" CLAUDE_PROJECT_DIR="$p5" HOME="$home5" PATH="$SHIM:$PATH" bash "$HOOK" 2>&1)
 status=$?
 [[ "$status" -eq 0 ]] || fail "case15: expected exit 0, got $status"
-leftover=$(find "$t15" -name 'xcindex-edited-*' | head -1)
+leftover=$(find "$t15" -name 'xcsym-edited-*' | head -1)
 [[ -z "$leftover" ]] || fail "case15: the hook wrote a session state file: $leftover"
 ok 'the hook writes no session state file'
 
 # ── Case 14: the note's wording ──────────────────────────────────────────────
-# No branch may name tools "xcindex_*" (no tool has that prefix), call the index
+# No branch may name tools "xcsym_*" (no tool has that prefix), call the index
 # "current" from one mtime comparison, or say a build in Xcode is needed (Xcode
 # re-indexes on its own while the project is open) (#9).
 for c in 1 5 6; do
@@ -377,13 +377,13 @@ for c in 1 5 6; do
         6) run_hook "$p6" "$home6" ;;
     esac
     case "$output" in
-        *"xcindex_"*|*"Index is current"*|*"Build in Xcode"*)
+        *"xcsym_"*|*"Index is current"*|*"Build in Xcode"*)
             fail "case14: note from case $c uses retired wording: '$output'" ;;
     esac
 done
 case "$output" in
-    *"xcindex MCP tools"*) ;;
-    *) fail "case14: expected the stale note to name the xcindex MCP tools, got: '$output'" ;;
+    *"xcsym MCP tools"*) ;;
+    *) fail "case14: expected the stale note to name the xcsym MCP tools, got: '$output'" ;;
 esac
 run_hook "$p5" "$home5"
 case "$output" in
@@ -393,6 +393,6 @@ esac
 case "$output" in
     *"local package's tests"*) fail "case14: still says a local package's tests are not indexed: '$output'" ;;
 esac
-ok 'no note says "xcindex_*", "Index is current" or "Build in Xcode"; the note states the rule'
+ok 'no note says "xcsym_*", "Index is current" or "Build in Xcode"; the note states the rule'
 
 printf '\nAll %d session-start hook checks passed.\n' "$PASS"

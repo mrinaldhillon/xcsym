@@ -32,9 +32,9 @@ alive. USR-based tools (`find_definition` / `find_overrides` /
 `find_conformances`) only run after a `find_symbol` resolves the USR, so
 cold timing is N/A._
 
-## Precision: xcindex vs `grep -rn '\bSym\b'`
+## Precision: xcsym vs `grep -rn '\bSym\b'`
 
-| Symbol | Kind | grep hits | grep files | xcindex refs | xcindex files | files saved | grep ms | xcindex warm ms |
+| Symbol | Kind | grep hits | grep files | xcsym refs | xcsym files | files saved | grep ms | xcsym warm ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | `A` | common domain struct | 129 | 45 | 95 | 27 | 18 (40%) | 228 | 12 |
 | `B` | service protocol | 90 | 27 | 18 | 8 | 19 (70%) | 230 | 0 |
@@ -43,7 +43,7 @@ cold timing is N/A._
 | `E` | model type | 46 | 15 | 46 | 15 | 0 (0%) | 228 | 1 |
 
 _Symbol names redacted; counts and types are real. "Files saved" = files
-Claude would read with the grep approach minus files xcindex returned. Even
-when file counts are equal (`D`, `E`), xcindex eliminates the per-file
+Claude would read with the grep approach minus files xcsym returned. Even
+when file counts are equal (`D`, `E`), xcsym eliminates the per-file
 scan-and-filter step by returning exact line/column/role — Claude reads
 ±10 lines, not the whole file._

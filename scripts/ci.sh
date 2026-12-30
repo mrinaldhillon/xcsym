@@ -25,14 +25,14 @@
 #   scripts/ci.sh --log <file>       write the complete log there
 #
 # Output: one line per step. A failing step prints its full output. The last
-# line names the complete log (default: $TMPDIR/xcindex-ci-<time>.log).
+# line names the complete log (default: $TMPDIR/xcsym-ci-<time>.log).
 # Exit: 0 when every step passes, 1 on a failure, 2 on bad usage.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="${TMPDIR:-/tmp}"
-LOG="${TMP%/}/xcindex-ci-$(date +%Y%m%d-%H%M%S).log"
+LOG="${TMP%/}/xcsym-ci-$(date +%Y%m%d-%H%M%S).log"
 FIXTURES=yes
 MIN_VERSION="27.3"
 

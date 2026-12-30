@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regression tests for hooks/pre-grep.sh
 #
-# pre-grep.sh nudges Claude toward the semantic xcindex tools when it is about
+# pre-grep.sh nudges Claude toward the semantic xcsym tools when it is about
 # to Grep Swift/ObjC source, and stays out of the way for everything else. The
 # behavior this guards:
 #   1. It fires only on an explicit Swift/ObjC signal — a glob ending in

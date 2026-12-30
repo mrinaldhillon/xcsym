@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render a markdown table of what xcindex's plan_rename can and cannot
+"""Render a markdown table of what xcsym's plan_rename can and cannot
 find, aggregated from every *-coverage-summary.json file under
 tests/coverage/. Run after `swift test` populates the summaries.
 

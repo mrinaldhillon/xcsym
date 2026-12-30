@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the xcindex Swift MCP server.
+# Build the xcsym Swift MCP server.
 #
 # Usage:
 #   ./scripts/build.sh           # release build (default)
@@ -23,24 +23,24 @@ if ! command -v swift &>/dev/null; then
     exit 1
 fi
 
-echo "==> Building xcindex (${MODE})"
+echo "==> Building xcsym (${MODE})"
 cd "$SERVICE_DIR"
 
 if [[ "$MODE" == "release" ]]; then
     swift build -c release
-    BINARY=".build/release/xcindex"
+    BINARY=".build/release/xcsym"
 else
     swift build
-    BINARY=".build/debug/xcindex"
+    BINARY=".build/debug/xcsym"
 fi
 
 if [[ ! -f "$BINARY" ]]; then
     # SPM sometimes puts the binary in arch-specific dirs without the symlink
-    BINARY=$(find .build -name xcindex -type f -perm -u+x | grep "/${MODE}/" | head -1)
+    BINARY=$(find .build -name xcsym -type f -perm -u+x | grep "/${MODE}/" | head -1)
 fi
 
 echo "==> Built: service/${BINARY}"
 echo ""
 echo "To install this plugin locally:"
 echo "  /plugin marketplace add ${PLUGIN_DIR}"
-echo "  /plugin install xcindex@mrinal-xcindex"
+echo "  /plugin install xcsym@xcsym"

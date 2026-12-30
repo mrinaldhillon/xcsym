@@ -1,4 +1,4 @@
-// Canary fixture for xcindex tests.
+// Canary fixture for xcsym tests.
 //
 // The filename contains "Test" so `blastRadius` classifies this as a
 // covering test. It calls UserService to ensure the blast-radius graph

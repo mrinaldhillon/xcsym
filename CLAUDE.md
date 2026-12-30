@@ -22,7 +22,7 @@ make lint                          # swiftformat --lint .
 make format                        # swiftformat .
 make help                          # list all targets
 
-cd service && swift test --filter xcindexTests.example   # single test
+cd service && swift test --filter xcsymTests.example   # single test
 ```
 
 The `Makefile` at the repo root is the canonical dev entrypoint and is what
@@ -30,45 +30,45 @@ The `Makefile` at the repo root is the canonical dev entrypoint and is what
 repository. Its `build` target wraps `scripts/build.sh`, which runs
 `swift build -c release` in the `service/` directory. Re-run after
 `git pull`. The binary Claude Code launches is
-`service/.build/release/xcindex`.
+`service/.build/release/xcsym`.
 
 Developer scripts live under `scripts/` (e.g. `scripts/build.sh`); they never
 ship with the plugin. Distributed scripts are in `hooks/` and `bin/`.
 
 ## Architecture
 
-Single Swift binary. Claude Code spawns `service/.build/release/xcindex`
+Single Swift binary. Claude Code spawns `service/.build/release/xcsym`
 directly via `.mcp.json`; the binary speaks MCP over stdio using the
 official [modelcontextprotocol/swift-sdk](https://github.com/modelcontextprotocol/swift-sdk).
 
 ```
-Claude Code ──MCP/stdio──▶ xcindex (Swift) ──▶ IndexStoreDB
+Claude Code ──MCP/stdio──▶ xcsym (Swift) ──▶ IndexStoreDB
 ```
 
 The source tree:
 
-- `service/Sources/xcindex/main.swift` — starts the MCP `Server` with a
+- `service/Sources/xcsym/main.swift` — starts the MCP `Server` with a
   `StdioTransport` and parks on `waitUntilCompleted()`.
-- `service/Sources/xcindex/MCPServer.swift` — tool registration (schemas,
+- `service/Sources/xcsym/MCPServer.swift` — tool registration (schemas,
   descriptions) and the `CallTool` dispatcher that formats text output.
   All user-visible strings live here.
-- `service/Sources/xcindex/RequestProcessor.swift` — an actor that caches
+- `service/Sources/xcsym/RequestProcessor.swift` — an actor that caches
   `IndexQuerier` instances by store path and routes internal ops.
-- `service/Sources/xcindex/Queries.swift` — the actual IndexStoreDB queries,
+- `service/Sources/xcsym/Queries.swift` — the actual IndexStoreDB queries,
   fanned out over Xcode's store and any local package stores
   (`IndexStoreSource`, one database each).
-- `service/Sources/xcindex/Coverage.swift` — the project's Swift files that
+- `service/Sources/xcsym/Coverage.swift` — the project's Swift files that
   have no unit (outside every built target), those mentioning a name, and the
   local packages' own index stores under their `.build`.
-- `service/Sources/xcindex/ProjectFiles.swift` — the project's Swift files and
+- `service/Sources/xcsym/ProjectFiles.swift` — the project's Swift files and
   package folders, listed once per request (`IndexQuerier.listFiles`). Every
   request pays for what this and `IndexQuerier.refresh()` do: measure a change
   there with `scripts/latency.py`.
-- `service/Sources/xcindex/UnitTable.swift` — reads the store's units (main
+- `service/Sources/xcsym/UnitTable.swift` — reads the store's units (main
   file, module, output file, write time) and chooses the ones that answer:
   per main file and module, every unit at least as new as the source, else
   the newest; none for a source that is gone.
-- `service/Sources/xcindex/RenamePlanner.swift` — `plan_rename`: the family of
+- `service/Sources/xcsym/RenamePlanner.swift` — `plan_rename`: the family of
   symbols renamed together, and a tier and reasons per range. Its helpers:
   `SourceLines.swift` (reads the source at a range) and `SwiftText.swift` (parses
   it with swift-syntax, for a label or a word; `SwiftScopes.swift` tells a use
@@ -78,9 +78,9 @@ The source tree:
   `UnindexedUses.swift` (uses the index leaves out), `RenameRefusal.swift`. The
   patterns it is tested on are in `docs/rename-patterns.md`; a new one goes into
   `Tests/Fixtures/RenamePatterns` first.
-- `service/Sources/xcindex/DerivedData.swift` — resolves the IndexStore
+- `service/Sources/xcsym/DerivedData.swift` — resolves the IndexStore
   DataStore path from a project path.
-- `service/Sources/xcindex/Models.swift` — internal wire types used by
+- `service/Sources/xcsym/Models.swift` — internal wire types used by
   `RequestProcessor` (not MCP-visible).
 
 When adding a tool: register it in `ToolDefinitions.all` (MCPServer.swift),
@@ -148,7 +148,7 @@ apply. Each candidate container is verified against its `info.plist`
 recently modified; a mismatch-only candidate set yields no match rather than
 a wrong one. `WorkspacePath` comparisons resolve symlinks on both sides,
 since Xcode records real paths. `hooks/session-start.sh` and
-`bin/xcindex-doctor` mirror the same logic in bash so they can warn or
+`bin/xcsym-doctor` mirror the same logic in bash so they can warn or
 diagnose before any MCP call; both discover the project from the physical
 CWD (BSD `find` does not descend into a symlinked starting directory), while
 the session state file stays keyed on the raw CWD.
@@ -157,7 +157,7 @@ the session state file stays keyed on the raw CWD.
 
 - `.claude-plugin/plugin.json` — plugin manifest (name, version, description).
   A release writes its version there and into
-  `service/Sources/xcindex/Version.swift`, which the server reports
+  `service/Sources/xcsym/Version.swift`, which the server reports
   (`scripts/set-plugin-version.sh`); `ServerProcessTests` holds them equal.
 - `.mcp.json` — MCP server registration; uses `${CLAUDE_PLUGIN_ROOT}` so paths
   resolve wherever Claude Code installs the plugin.
@@ -166,13 +166,13 @@ the session state file stays keyed on the raw CWD.
   `description` is what Claude scans to decide whether to load it; that is the
   load-bearing trigger, not the body. The body holds only what a tool's
   description or answer cannot say; prefer fixing the tool to adding text here.
-- `commands/xcindex-status.md` — `/xcindex:status` slash command.
+- `commands/xcsym-status.md` — `/xcsym:status` slash command.
 
 ## Conventions
 
-- Tools are exposed under the `mcp__xcindex__*` namespace (auto-prefixed by
+- Tools are exposed under the `mcp__xcsym__*` namespace (auto-prefixed by
   Claude Code from the server key in `.mcp.json`) for a project-level
-  install, or `mcp__plugin_xcindex_xcindex__*` (pattern
+  install, or `mcp__plugin_xcsym_xcsym__*` (pattern
   `mcp__plugin_<plugin>_<server>__`) for a plugin/marketplace install.
 - Always do `find_symbol` → get USR → `find_references`/`find_definition`/
   `find_overrides`/`find_conformances`. Name-based lookups are for

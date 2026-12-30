@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# xcindex: pre-grep hook (PreToolUse: Grep)
+# xcsym: pre-grep hook (PreToolUse: Grep)
 #
-# When Claude is about to grep Swift/ObjC source, mention the xcindex MCP
+# When Claude is about to grep Swift/ObjC source, mention the xcsym MCP
 # tools, and ios-kit's rule (0.64.0) for when a word search is also needed:
 # a rename, a deletion as unused, every caller before a signature change.
 #
@@ -42,7 +42,7 @@ cat <<'JSON'
 {
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",
-    "additionalContext": "[xcindex] Grep on Swift/ObjC source. To learn what a name is or who uses it, the xcindex MCP tools (find_symbol, then find_references / find_definition / find_overrides / find_conformances with its usr, and blast_radius for a file) answer from Xcode's index and the local packages' own; skill: swift-symbols. For reading who uses a symbol, the answer is enough, and it names any file it has no unit for; before a rename, a deletion or a signature change, also word-search the name."
+    "additionalContext": "[xcsym] Grep on Swift/ObjC source. To learn what a name is or who uses it, the xcsym MCP tools (find_symbol, then find_references / find_definition / find_overrides / find_conformances with its usr, and blast_radius for a file) answer from Xcode's index and the local packages' own; skill: swift-symbols. For reading who uses a symbol, the answer is enough, and it names any file it has no unit for; before a rename, a deletion or a signature change, also word-search the name."
   }
 }
 JSON

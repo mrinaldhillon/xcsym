@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Write a release version into .claude-plugin/plugin.json, and into
-# service/Sources/xcindex/Version.swift, which the server reports.
+# service/Sources/xcsym/Version.swift, which the server reports.
 #
 # Claude Code caches an installed plugin under a directory named for the
 # `version` field of .claude-plugin/plugin.json, and `claude plugin update`
@@ -8,8 +8,8 @@
 # newer. The field is the plugin's cache key, not decoration.
 #
 # It used to be hand-maintained, and it drifted: upstream tags v3.0.0 and
-# v3.0.2 both shipped a manifest reading 1.1.0, and this fork sat at 1.2.3
-# with a newest release of v1.2.1. The failure that exposed it: a merged fix
+# v3.0.2 both shipped a manifest reading 1.1.0, and the fork this project
+# continues from sat at 1.2.3 with a newest release of v1.2.1. The failure that exposed it: a merged fix
 # plus a published release still left every installed copy running the old
 # binary, because the advertised version never moved and so `plugin update`
 # was a permanent no-op. semantic-release now calls this from its `prepare`
@@ -39,7 +39,7 @@ manifest="${REPO_ROOT}/.claude-plugin/plugin.json"
     echo "error: ${manifest} not found" >&2
     exit 1
 }
-source_file="${REPO_ROOT}/service/Sources/xcindex/Version.swift"
+source_file="${REPO_ROOT}/service/Sources/xcsym/Version.swift"
 [[ "$(grep -c '^let pluginVersion = ".*"$' "$source_file" 2>/dev/null)" == 1 ]] || {
     echo "error: ${source_file} has no single 'let pluginVersion = \"...\"' line" >&2
     exit 1

@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Regression tests for the platform floor in bin/xcindex-doctor and bin/run.
+# Regression tests for the platform floor in bin/xcsym-doctor and bin/run.
 #
-# xcindex supports Apple silicon on macOS 27.3+ with Xcode 27.3+. The doctor
+# xcsym supports Apple silicon on macOS 27.3+ with Xcode 27.3+. The doctor
 # must fail each unmet requirement by name, and the launcher must refuse an
 # Intel Mac with a plain message instead of a "bad CPU type" from exec.
 # PATH shims stand in for uname, sw_vers and xcodebuild.
 #
 # Usage: tests/scripts/test-platform-floor.sh [doctor] [run]
-#   (defaults to this checkout's bin/xcindex-doctor and bin/run)
+#   (defaults to this checkout's bin/xcsym-doctor and bin/run)
 
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-DOCTOR="${1:-$ROOT/bin/xcindex-doctor}"
+DOCTOR="${1:-$ROOT/bin/xcsym-doctor}"
 RUN="${2:-$ROOT/bin/run}"
 
 PASS=0
@@ -61,7 +61,7 @@ out=$(PATH="$(shims x86_64 27.3 27.3):$PATH" CLAUDE_PLUGIN_ROOT="$plugin" bash "
 status=$?
 [[ "$status" -ne 0 ]] || fail "bin/run on an Intel Mac should exit non-zero"
 case "$out" in *"supports Apple silicon only"*) ;; *) fail "bin/run on an Intel Mac should say so, got: $out" ;; esac
-[[ ! -e "$plugin/bin/xcindex" ]] || fail "bin/run on an Intel Mac must not download the arm64 binary"
+[[ ! -e "$plugin/bin/xcsym" ]] || fail "bin/run on an Intel Mac must not download the arm64 binary"
 ok 'bin/run refuses an Intel Mac before downloading'
 
 printf '\nAll %d platform-floor checks passed.\n' "$PASS"

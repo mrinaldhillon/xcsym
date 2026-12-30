@@ -2,15 +2,15 @@
 
 ## Supported versions
 
-Only the latest released version of `xcindex` receives fixes. Check
-the [releases page](https://github.com/mrinaldhillon/claude-xcindex/releases)
+Only the latest released version of `xcsym` receives fixes. Check
+the [releases page](https://github.com/mrinaldhillon/xcsym/releases)
 for the current version.
 
 ## Reporting a vulnerability
 
 Please **do not put the details of a security report in a public GitHub issue**.
 
-Prefer [GitHub's private vulnerability reporting](https://github.com/mrinaldhillon/claude-xcindex/security/advisories/new)
+Prefer [GitHub's private vulnerability reporting](https://github.com/mrinaldhillon/xcsym/security/advisories/new)
 for this repository. If that's unavailable to you, open an issue that says only
 that you have a security report, with no details of it, and the maintainer will
 arrange a private way to send them.
@@ -21,7 +21,7 @@ will be released before public details are published.
 
 ## Scope
 
-`xcindex` is a local-only MCP plugin. It:
+`xcsym` is a local-only MCP plugin. It:
 
 - Reads Xcode's on-disk symbol index from your `DerivedData/` directory.
 - Downloads a matching release binary from GitHub on first use and caches

@@ -1,4 +1,4 @@
-// Canary fixture for xcindex tests.
+// Canary fixture for xcsym tests.
 //
 // Known symbols this file contributes:
 // - `AppDelegate.setUp()` — overridden by `SubDelegate.setUp()`.

@@ -1,6 +1,6 @@
 ---
 name: swift-symbols
-description: How to read Xcode's symbol index for Swift and Objective-C with the xcindex tools, and what it leaves out. Use before renaming a symbol, changing a signature, deleting code as unused, or planning a Swift refactor, and to find who uses a symbol or what a file affects.
+description: How to read Xcode's symbol index for Swift and Objective-C with the xcsym tools, and what it leaves out. Use before renaming a symbol, changing a signature, deleting code as unused, or planning a Swift refactor, and to find who uses a symbol or what a file affects.
 ---
 
 # Asking

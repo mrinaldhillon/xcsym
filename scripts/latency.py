@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""latency.py: how long each xcindex tool takes to answer, on a real project.
+"""latency.py: how long each xcsym tool takes to answer, on a real project.
 
 Run it before a release, and whenever a change touches what every call does
 (listing files, reading sources, choosing units), to compare the released
@@ -8,7 +8,7 @@ binary with the new one. Read only: the tools never write to a project.
 It picks the project's most written names, asks each binary about the same
 symbols in turn, and prints the median and the slowest answer per tool, in
 milliseconds. The first call to each server opens the index and is timed
-apart ("start"). sourcekit-lsp is switched off: its time is not xcindex's.
+apart ("start"). sourcekit-lsp is switched off: its time is not xcsym's.
 
 Usage:
   scripts/latency.py --project DIR BINARY [BINARY ...]
@@ -39,7 +39,7 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SPEC = importlib.util.spec_from_file_location("query", os.path.join(HERE, "xcindex-query.py"))
+SPEC = importlib.util.spec_from_file_location("query", os.path.join(HERE, "xcsym-query.py"))
 QUERY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(QUERY)
 
@@ -110,8 +110,8 @@ def main():
         print("latency: --project and a binary are needed (see --help)", file=sys.stderr)
         return 2
     project = os.path.realpath(os.path.expanduser(options.project))
-    scratch = tempfile.mkdtemp(prefix="xcindex-latency-")
-    os.environ.update(XCINDEX_DB_DIR=scratch, SOURCEKIT_LSP_PATH="/nonexistent")
+    scratch = tempfile.mkdtemp(prefix="xcsym-latency-")
+    os.environ.update(XCSYM_DB_DIR=scratch, SOURCEKIT_LSP_PATH="/nonexistent")
     if options.load:
         load()
     asked = []

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# release.sh: cut an xcindex release from origin's main, on this Mac.
+# release.sh: cut an xcsym release from origin's main, on this Mac.
 #
 # GitHub Actions is turned off for this repository (see scripts/ci.sh), so the
 # release runs here. It works in a fresh clone of origin, for two reasons:
 #   - the binary is built from exactly the commit that gets released;
 #   - semantic-release ranks the next version against the tags it can see, and
-#     a working clone can also hold upstream's tags (drewalth/claude-xcindex's
-#     v2.x and v3.x). A release ranked against those once rewrote plugin.json's
-#     version backwards. A fresh clone of origin holds only this fork's tags.
+#     a working clone can also hold another repository's tags (those of
+#     drewalth/claude-xcindex, which this project continues from). A release
+#     ranked against those once rewrote plugin.json's version backwards. A
+#     fresh clone of origin holds only origin's tags.
 #
 # Steps:
 #   1. preconditions: gh signed in, npx on PATH, Apple silicon, Xcode 27.3+
@@ -19,8 +20,8 @@
 #      Conventional Commits since the last tag, writes it into plugin.json and
 #      Version.swift (scripts/set-plugin-version.sh), repeats step 4 with it,
 #      commits, tags, pushes, and creates the GitHub release
-#   6. when a version was published: upload `xcindex` (the file bin/run
-#      downloads) and `xcindex.dSYM.zip` (to read crash reports with), and check
+#   6. when a version was published: upload `xcsym` (the file bin/run
+#      downloads) and `xcsym.dSYM.zip` (to read crash reports with), and check
 #      that GitHub's digests match the local ones
 #
 # Usage:
@@ -35,7 +36,7 @@
 
 set -euo pipefail
 
-REPO="mrinaldhillon/claude-xcindex"
+REPO="mrinaldhillon/xcsym"
 MIN_VERSION="27.3"
 TMP="${TMPDIR:-/tmp}"
 DRY_RUN=no
@@ -50,7 +51,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-WORK="$(mktemp -d "${TMP%/}/xcindex-release-XXXXXX")"
+WORK="$(mktemp -d "${TMP%/}/xcsym-release-XXXXXX")"
 LOG="$WORK/release.log"
 ASSETS="$WORK/repo/service/.build/release-assets"
 : > "$LOG"
@@ -119,14 +120,14 @@ build_binary() {
 # path in the user's home folder would publish their account's name.
 no_personal_paths() {
     local file
-    [[ -f "$ASSETS/xcindex" ]] || { echo "$ASSETS/xcindex is missing"; return 1; }
-    unzip -qo "$ASSETS/xcindex.dSYM.zip" -d "$WORK/dsym" || return 1
+    [[ -f "$ASSETS/xcsym" ]] || { echo "$ASSETS/xcsym is missing"; return 1; }
+    unzip -qo "$ASSETS/xcsym.dSYM.zip" -d "$WORK/dsym" || return 1
     while IFS= read -r file; do
         if LC_ALL=C grep -aqF "$HOME/" "$file"; then
             echo "$file holds a path in $HOME"
             return 1
         fi
-    done < <(find "$ASSETS/xcindex" "$WORK/dsym" -type f)
+    done < <(find "$ASSETS/xcsym" "$WORK/dsym" -type f)
     rm -rf "$WORK/dsym"
 }
 
@@ -147,9 +148,9 @@ semantic_release() {
 upload() {
     local tag="$1" name local_digest remote_digest
     no_personal_paths || return 1
-    gh release upload "$tag" "$ASSETS/xcindex" "$ASSETS/xcindex.dSYM.zip" -R "$REPO" --clobber \
+    gh release upload "$tag" "$ASSETS/xcsym" "$ASSETS/xcsym.dSYM.zip" -R "$REPO" --clobber \
         || return 1
-    for name in xcindex xcindex.dSYM.zip; do
+    for name in xcsym xcsym.dSYM.zip; do
         local_digest="sha256:$(shasum -a 256 "$ASSETS/$name" | cut -d' ' -f1)"
         remote_digest=$(gh api "repos/${REPO}/releases/tags/${tag}" \
             --jq ".assets[] | select(.name == \"$name\") | .digest")

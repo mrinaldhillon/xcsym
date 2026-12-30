@@ -1,14 +1,13 @@
 {
-  "name": "xcindex",
-  "version": "3.0.1",
+  "name": "xcsym",
+  "version": "1.0.0",
   "description": "Query Xcode's pre-built symbol index from Claude Code. Surgical, semantic Swift/ObjC symbol lookups — find references, definitions, overrides, conformances, and blast radius without reading full files.",
   "author": {
-    "name": "Andrew Althage",
-    "email": "16584198+drewalth@users.noreply.github.com",
-    "url": "https://github.com/drewalth"
+    "name": "Mrinal Dhillon",
+    "url": "https://github.com/mrinaldhillon"
   },
-  "homepage": "https://github.com/mrinaldhillon/claude-xcindex",
-  "repository": "https://github.com/mrinaldhillon/claude-xcindex.git",
+  "homepage": "https://github.com/mrinaldhillon/xcsym",
+  "repository": "https://github.com/mrinaldhillon/xcsym.git",
   "license": "MIT",
   "keywords": [
     "swift",

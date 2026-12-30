@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Benchmark xcindex MCP queries vs textual grep on a real Xcode project.
+"""Benchmark xcsym MCP queries vs textual grep on a real Xcode project.
 
 Usage:
     scripts/benchmark.py /path/to/Project.xcodeproj
 
 Emits a markdown report to stdout and writes scripts/benchmark-results.md.
-Requires: a built xcindex binary (run make build first).
+Requires: a built xcsym binary (run make build first).
 
 Methodology:
 - Tool latency: cold = first query in a fresh subprocess (includes opening
@@ -15,7 +15,7 @@ Methodology:
 - USR-only tools (findDefinition/findOverrides/findConformances) require
   a USR — we resolve one via findSymbol first, then time the USR call as
   warm-only (it's always preceded by a name resolution in real use).
-- Precision: compares xcindex findRefs (semantic, USR-grounded) against
+- Precision: compares xcsym findRefs (semantic, USR-grounded) against
   `grep -rn '\\bSym\\b'` (best-case grep — word-boundary). Counts how
   many distinct files Claude would have to read with each approach.
 """
@@ -41,19 +41,19 @@ SYMBOLS = [
 RUNS = 5
 
 
-def find_xcindex() -> Path:
+def find_xcsym() -> Path:
     for variant in ("release", "debug"):
-        p = REPO_ROOT / "mcp" / "swift-service" / ".build" / variant / "xcindex"
+        p = REPO_ROOT / "mcp" / "swift-service" / ".build" / variant / "xcsym"
         if p.exists() and os.access(p, os.X_OK):
             return p
-    sys.exit("xcindex binary not found. Run make build first.")
+    sys.exit("xcsym binary not found. Run make build first.")
 
 
-XCI = find_xcindex()
+XCI = find_xcsym()
 
 
 class XciSession:
-    """A persistent xcindex subprocess. Mimics how the MCP server uses it."""
+    """A persistent xcsym subprocess. Mimics how the MCP server uses it."""
 
     def __init__(self) -> None:
         self.proc = subprocess.Popen(
@@ -195,8 +195,8 @@ def main() -> None:
         tool_latency[label] = (None, median(warm_samples))
         print(f"  {label}: warm={tool_latency[label][1]}ms (USR-only — preceded by findSymbol)", file=sys.stderr)
 
-    # ---- precision: xcindex (warm, persistent process) vs grep ----
-    print("Benchmarking precision (xcindex vs grep)...", file=sys.stderr)
+    # ---- precision: xcsym (warm, persistent process) vs grep ----
+    print("Benchmarking precision (xcsym vs grep)...", file=sys.stderr)
     precision: dict[str, dict] = {}
     with XciSession() as s:
         # Warm up so the LMDB index is open.
@@ -219,7 +219,7 @@ def main() -> None:
                 "xci_refs": len(occ), "xci_files": xci_files, "xci_ms": xci_ms,
             }
             print(f"  {real_name} ({label}, {kind}): grep={grep_hits} hits / {grep_files} files / {grep_ms}ms"
-                  f"  vs  xcindex={len(occ)} refs / {xci_files} files / {xci_ms}ms", file=sys.stderr)
+                  f"  vs  xcsym={len(occ)} refs / {xci_files} files / {xci_ms}ms", file=sys.stderr)
 
     # ---- emit markdown ----
     hardware = subprocess.run(
@@ -228,7 +228,7 @@ def main() -> None:
     arch = subprocess.run(["uname", "-m"], capture_output=True, text=True, check=False).stdout.strip()
 
     L = []
-    L.append("# xcindex benchmark")
+    L.append("# xcsym benchmark")
     L.append("")
     L.append(f"**Project:** a real-world Swift project  ")
     L.append(f"**Codebase:** {n_files} Swift files, {loc:,} LOC  ")
@@ -253,9 +253,9 @@ def main() -> None:
              "tools (`find_definition`/`find_overrides`/`find_conformances`) only run after a "
              "`find_symbol` resolves the USR, so cold timing is N/A._")
     L.append("")
-    L.append("## Precision: xcindex vs `grep -rn '\\bSym\\b'`")
+    L.append("## Precision: xcsym vs `grep -rn '\\bSym\\b'`")
     L.append("")
-    L.append("| Symbol | Kind | grep hits | grep files | xcindex refs | xcindex files | files saved | grep ms | xcindex warm ms |")
+    L.append("| Symbol | Kind | grep hits | grep files | xcsym refs | xcsym files | files saved | grep ms | xcsym warm ms |")
     L.append("|---|---|---:|---:|---:|---:|---:|---:|---:|")
     for _, label, _kind in SYMBOLS:
         p = precision[label]
@@ -267,8 +267,8 @@ def main() -> None:
         )
     L.append("")
     L.append("_Symbol names redacted; counts and types are real. \"Files saved\" = files Claude would read "
-             "with the grep approach minus files xcindex returned. xcindex returns precise (file, line, role) "
-             "tuples that can be read line-anchored, so even when file counts are equal, xcindex eliminates "
+             "with the grep approach minus files xcsym returned. xcsym returns precise (file, line, role) "
+             "tuples that can be read line-anchored, so even when file counts are equal, xcsym eliminates "
              "the per-file scan-and-filter step._")
     L.append("")
 

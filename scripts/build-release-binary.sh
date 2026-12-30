@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # build-release-binary.sh: build the two files a release publishes.
 #
-#   xcindex            the server: Apple silicon only, stripped, signed ad hoc
-#   xcindex.dSYM.zip   the names and line numbers stripped from it, to read a
+#   xcsym            the server: Apple silicon only, stripped, signed ad hoc
+#   xcsym.dSYM.zip   the names and line numbers stripped from it, to read a
 #                      crash report with (atos, or lldb); nobody else needs it
 #
 # Stripping leaves the code as it is and removes the names of internal
@@ -38,12 +38,12 @@ uuid_of() { dwarfdump --uuid "$1" | awk '{print $2}'; }
 cd "$ROOT/service"
 swift build -c release
 built="$(swift build -c release --show-bin-path)"
-[[ -d "$built/xcindex.dSYM" ]] || fail "the build left no $built/xcindex.dSYM"
+[[ -d "$built/xcsym.dSYM" ]] || fail "the build left no $built/xcsym.dSYM"
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
-binary="$OUT/xcindex"
-cp "$built/xcindex" "$binary"
+binary="$OUT/xcsym"
+cp "$built/xcsym" "$binary"
 
 archs="$(lipo -archs "$binary")"
 [[ "$archs" == arm64 ]] || fail "expected an arm64-only binary, got: $archs"
@@ -54,9 +54,9 @@ strip -rSTx "$binary"
 codesign -s - --force --options runtime "$binary"
 codesign --verify --strict "$binary"
 
-[[ "$(uuid_of "$binary")" == "$(uuid_of "$built/xcindex.dSYM")" ]] \
+[[ "$(uuid_of "$binary")" == "$(uuid_of "$built/xcsym.dSYM")" ]] \
     || fail "the dSYM does not belong to this binary"
-ditto -c -k --keepParent "$built/xcindex.dSYM" "$OUT/xcindex.dSYM.zip"
+ditto -c -k --keepParent "$built/xcsym.dSYM" "$OUT/xcsym.dSYM.zip"
 
 python3 -I - "$binary" "$ROOT/.claude-plugin/plugin.json" <<'PY' || fail "the stripped binary does not work"
 import json, signal, subprocess, sys, tempfile
@@ -89,7 +89,7 @@ if status != 0:
 print(f"runs: version {version}, {len(tools)} tools, stops normally")
 PY
 
-for file in "$binary" "$OUT/xcindex.dSYM.zip"; do
+for file in "$binary" "$OUT/xcsym.dSYM.zip"; do
     printf '%s  %s bytes  sha256 %s\n' "$file" "$(wc -c < "$file" | tr -d ' ')" \
         "$(shasum -a 256 "$file" | cut -d' ' -f1)"
 done

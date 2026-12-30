@@ -1,4 +1,4 @@
-# Contributing to xcindex
+# Contributing to xcsym
 
 Thanks for your interest in contributing. This document covers the
 basics for getting your changes merged.
@@ -14,8 +14,8 @@ basics for getting your changes merged.
 ## Getting started
 
 ```sh
-git clone https://github.com/mrinaldhillon/claude-xcindex.git
-cd claude-xcindex
+git clone https://github.com/mrinaldhillon/xcsym.git
+cd xcsym
 make build-debug
 make test
 ```
@@ -40,7 +40,7 @@ log path is printed last.
 First-time setup sanity check:
 
 ```sh
-./bin/xcindex-doctor
+./bin/xcsym-doctor
 ```
 
 Reports pass/fail on Xcode, `libIndexStore.dylib`, `swiftc`, the cached
@@ -115,7 +115,7 @@ Every tool is plumbed through four places — keep them in sync. See
 checklist.
 
 1. **Register the tool schema.**
-   `service/Sources/xcindex/MCPServer.swift` — add a new `Tool` constant
+   `service/Sources/xcsym/MCPServer.swift` — add a new `Tool` constant
    inside `ToolDefinitions`, then append it to `ToolDefinitions.all`.
    This is where the user-visible name, description, and input schema
    live.
@@ -126,19 +126,19 @@ checklist.
    `handle<YourOp>` method on the processor.
 
 3. **Processor op.**
-   `service/Sources/xcindex/RequestProcessor.swift` — add a
+   `service/Sources/xcsym/RequestProcessor.swift` — add a
    `handle<YourOp>` async method. Resolve the index store via
    `DerivedDataLocator` (reuse, don't reimplement), load the cached
    `IndexQuerier` via the actor, call the query, and return a typed
    result.
 
 4. **Query method.**
-   `service/Sources/xcindex/Queries.swift` — add the `IndexStoreDB`
+   `service/Sources/xcsym/Queries.swift` — add the `IndexStoreDB`
    call and data shaping on `IndexQuerier`. Structured data out, not
    user-facing strings — formatting happens in `MCPServer.swift`.
 
 5. **Test it.**
-   `service/Tests/xcindexTests/IndexQuerierTests.swift` — one
+   `service/Tests/xcsymTests/IndexQuerierTests.swift` — one
    happy-path test against the canary fixture. If the tool needs
    symbols the fixture doesn't have yet, add them to
    `service/Tests/Fixtures/CanaryApp/Sources/CanaryApp/*.swift` and
@@ -199,7 +199,7 @@ Releases are cut on a maintainer's Mac with `make release`
 (`scripts/release.sh`; `--dry-run` previews without publishing):
 
 1. It clones origin's `main` into a temporary directory, so the release sees
-   only this fork's tags and the binary is built from the released commit.
+   only origin's tags and the binary is built from the released commit.
 2. It runs `scripts/ci.sh` there, external fixtures included.
 3. It builds the arm64 release binary, strips the names of internal functions
    from it, signs it ad hoc, and checks that it starts and stops
@@ -208,12 +208,12 @@ Releases are cut on a maintainer's Mac with `make release`
    `feat:` / `fix:` / `feat!:` commits exist, it sets the version in
    `plugin.json` and `Version.swift`, builds the binary again with it, commits
    and tags, and creates the GitHub release.
-5. The script uploads the binary as the release's `xcindex` asset and
+5. The script uploads the binary as the release's `xcsym` asset and
    checks GitHub's digest of it against the local one. The `bin/run`
    launcher's `/releases/latest/download/` URL then resolves to it.
-   `xcindex.dSYM.zip` goes with it: the names stripped from that binary, to
+   `xcsym.dSYM.zip` goes with it: the names stripped from that binary, to
    read a crash report with
-   (`atos -o xcindex.dSYM/Contents/Resources/DWARF/xcindex -arch arm64 -l <load address> <address>`).
+   (`atos -o xcsym.dSYM/Contents/Resources/DWARF/xcsym -arch arm64 -l <load address> <address>`).
 
 To preview what the next release will contain:
 
@@ -227,5 +227,5 @@ To land a change *without* triggering a release, use `docs:`,
 ## Questions?
 
 - Bugs, feature requests, usage questions and early-stage ideas:
-  [open an issue](https://github.com/mrinaldhillon/claude-xcindex/issues/new/choose).
+  [open an issue](https://github.com/mrinaldhillon/xcsym/issues/new/choose).
 - Security vulnerabilities: see [SECURITY.md](./SECURITY.md).

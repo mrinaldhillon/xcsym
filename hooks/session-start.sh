@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# xcindex: session-start hook
+# xcsym: session-start hook
 #
 # If a .xcodeproj / .xcworkspace lives in the current working directory, check
 # its index freshness and emit a short note so Claude knows whether to trust
-# the xcindex MCP tools' results. (Per-file staleness is decided by the server
+# the xcsym MCP tools' results. (Per-file staleness is decided by the server
 # from the index's own unit dates; this note is the cheap whole-project view.)
 #
 # Exit 0 always — a missing index is informative, not fatal.
@@ -17,7 +17,7 @@ set -euo pipefail
 # the freshness note never prints, and a silent success looks identical to "all
 # clear." Emit one diagnostic line so the user knows the freshness signal is
 # unreliable rather than absent-by-success, then still exit 0.
-trap 'rc=$?; if [[ $rc -ne 0 ]]; then echo "[xcindex] session-start hook exited unexpectedly (code $rc); skipping freshness note — xcindex MCP tool results may be stale."; fi; exit 0' EXIT
+trap 'rc=$?; if [[ $rc -ne 0 ]]; then echo "[xcsym] session-start hook exited unexpectedly (code $rc); skipping freshness note — xcsym MCP tool results may be stale."; fi; exit 0' EXIT
 
 CWD="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 
@@ -133,8 +133,8 @@ if [[ -z "$DATA_STORE" ]]; then
 fi
 
 if [[ -z "$DATA_STORE" || ! -d "$DATA_STORE/Index.noindex/DataStore" ]]; then
-    echo "[xcindex] No Xcode index found for ${PROJECT_NAME}." \
-         "The xcindex MCP tools need one: open the project in Xcode and let it index, or build it."
+    echo "[xcsym] No Xcode index found for ${PROJECT_NAME}." \
+         "The xcsym MCP tools need one: open the project in Xcode and let it index, or build it."
     exit 0
 fi
 
@@ -205,8 +205,8 @@ INDEX_DATE=$(/usr/bin/stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$FRESH_REF" 2>/dev/null
 RULE="For reading who uses a symbol, the answer is enough, and it names any file it has no unit for;"
 RULE="$RULE before a rename, a deletion or a signature change, also word-search the name."
 if (( STALE_COUNT == 0 )); then
-    echo "[xcindex] Index for ${PROJECT_NAME}: no Swift file is newer than its last write (${INDEX_DATE})." \
-         "The xcindex MCP tools (find_symbol, find_references, ...) answer from it and the" \
+    echo "[xcsym] Index for ${PROJECT_NAME}: no Swift file is newer than its last write (${INDEX_DATE})." \
+         "The xcsym MCP tools (find_symbol, find_references, ...) answer from it and the" \
          "local packages' own stores. $RULE"
 else
     NAMES_JOINED=$(printf "%s, " "${STALE_FILES[@]}" | sed 's/, $//')
@@ -214,9 +214,9 @@ else
     if (( STALE_COUNT > ${#STALE_FILES[@]} )); then
         ELLIPSIS=", ..."
     fi
-    echo "[xcindex] ${STALE_COUNT} Swift file(s) newer than the index for ${PROJECT_NAME}" \
+    echo "[xcsym] ${STALE_COUNT} Swift file(s) newer than the index for ${PROJECT_NAME}" \
          "(last written ${INDEX_DATE}): ${NAMES_JOINED}${ELLIPSIS}." \
-         "Answers from the xcindex MCP tools may show those files' old lines until they are" \
+         "Answers from the xcsym MCP tools may show those files' old lines until they are" \
          "re-indexed: by Xcode on its own while the project is open, or on a build in Xcode or with" \
          "xcodebuild; a file only in a local package's own index, by \`swift build --build-tests\`" \
          "in the package or a language server started after the change. $RULE"

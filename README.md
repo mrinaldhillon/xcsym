@@ -1,6 +1,4 @@
-![Hero](https://raw.githubusercontent.com/mrinaldhillon/claude-xcindex/main/assets/hero.png)
-
-# xcindex
+# xcsym
 
 Semantic Swift/ObjC symbol lookups for Claude Code, powered by Xcode's
 on-disk SourceKit index.
@@ -18,6 +16,17 @@ It reads the index Xcode already writes to DerivedData during build. No
 daemon, no second copy of your source, no builds on your behalf. It warns
 when the index is stale rather than acting.
 
+## Where it comes from
+
+xcsym is heavily based on
+[claude-xcindex](https://github.com/drewalth/claude-xcindex) by Andrew Althage,
+and continues from a fork of it. Its history up to that fork, and seven later
+commits of his, are in this repository under his name.
+
+It is maintained by one person for their own daily use. Its floor is the
+current Xcode, and it changes as its owner meets a need or a fault while using
+it. Anyone is welcome to use it as it is.
+
 ## Requirements
 
 - A Mac with Apple silicon on macOS 27.3 or later. The released binary is
@@ -31,26 +40,26 @@ when the index is stale rather than acting.
 ## Install
 
 ```
-claude plugin marketplace add mrinaldhillon/claude-xcindex
-claude plugin install xcindex@mrinal-xcindex
+claude plugin marketplace add mrinaldhillon/xcsym
+claude plugin install xcsym@xcsym
 ```
 
-First run downloads the matching `xcindex` binary from the GitHub release
+First run downloads the matching `xcsym` binary from the GitHub release
 and caches it under the plugin directory — no `npm install`, no manual
 build.
 
 Then, in a Swift project:
 
 ```
-/xcindex:setup
+/xcsym:setup
 ```
 
 This confirms the binary is ready, locates your Xcode project, and — with
 your confirmation — runs `xcodebuild` per scheme so the index is populated.
 Skip it if you build in Xcode yourself.
 
-Verify with `/plugin` and `/xcindex:status`. If anything looks off, run
-`./bin/xcindex-doctor`.
+Verify with `/plugin` and `/xcsym:status`. If anything looks off, run
+`./bin/xcsym-doctor`.
 
 <details>
 <summary>Install from a local clone</summary>
@@ -58,19 +67,19 @@ Verify with `/plugin` and `/xcindex:status`. If anything looks off, run
 Useful for pinning to a specific commit or hacking on the plugin:
 
 ```sh
-git clone https://github.com/mrinaldhillon/claude-xcindex.git
-cd claude-xcindex/service && swift build -c release
+git clone https://github.com/mrinaldhillon/xcsym.git
+cd xcsym/service && swift build -c release
 ```
 
 Then in Claude Code:
 
 ```
-/plugin marketplace add /absolute/path/to/claude-xcindex
-/plugin install xcindex@mrinal-xcindex
+/plugin marketplace add /absolute/path/to/xcsym
+/plugin install xcsym@xcsym
 ```
 
 The launcher detects the from-source build at
-`service/.build/release/xcindex` and symlinks it instead of downloading.
+`service/.build/release/xcsym` and symlinks it instead of downloading.
 </details>
 
 ## Usage
@@ -86,19 +95,19 @@ The skill triggers automatically based on what you ask — no special syntax.
 
 ```
 You: Find all callers of fetchUser.
-Claude: [mcp__xcindex__find_symbol → mcp__xcindex__find_references]
-        (or mcp__plugin_xcindex_xcindex__* under a plugin install)
+Claude: [mcp__xcsym__find_symbol → mcp__xcsym__find_references]
+        (or mcp__plugin_xcsym_xcsym__* under a plugin install)
         → 6 call sites across 4 files. Reads ±10 lines around each.
         Returns a focused summary instead of 8 full-file reads.
 ```
 
-`/xcindex:status` checks index freshness and reports which files have been
+`/xcsym:status` checks index freshness and reports which files have been
 edited since the last build.
 
 ### Tips
 
 - **Build first.** The index only updates when you build. After a large
-  edit, rebuild in Xcode (or via `/xcindex:setup`) before asking for
+  edit, rebuild in Xcode (or via `/xcsym:setup`) before asking for
   references — stale results are annotated, not silently wrong.
 - **Lead with the symbol.** "Where is `X` used" beats "find usages of the
   thing that fetches users" — name lookups disambiguate, USR lookups are
@@ -108,8 +117,8 @@ edited since the last build.
 
 ## MCP tools
 
-Exposed under `mcp__xcindex__*` (project-level `.mcp.json` install) or
-`mcp__plugin_xcindex_xcindex__*` (plugin/marketplace install — pattern
+Exposed under `mcp__xcsym__*` (project-level `.mcp.json` install) or
+`mcp__plugin_xcsym_xcsym__*` (plugin/marketplace install — pattern
 `mcp__plugin_<plugin>_<server>__`). Signatures and examples in
 [docs/tools-reference.md](docs/tools-reference.md),
 and the Swift patterns `plan_rename` is tested on in
@@ -130,11 +139,11 @@ and the Swift patterns `plan_rename` is tested on in
 
 - **`swift-symbols`** — how to read the index's answers and what they leave out, for finding uses, planning a refactor, renaming, changing a signature or deleting code.
 - **`SessionStart` hook** — reports index freshness up front.
-- **`PreToolUse` hook** (Grep) — when Claude is about to grep Swift/ObjC source (`*.swift`/`*.m`/`*.mm` glob, `type: swift`, or a Swift file path), injects a one-line reminder that the semantic xcindex tools and skill exist. Non-blocking — the Grep proceeds either way; free-text searches (TODOs, log messages) are unaffected.
+- **`PreToolUse` hook** (Grep) — when Claude is about to grep Swift/ObjC source (`*.swift`/`*.m`/`*.mm` glob, `type: swift`, or a Swift file path), injects a one-line reminder that the semantic xcsym tools and skill exist. Non-blocking — the Grep proceeds either way; free-text searches (TODOs, log messages) are unaffected.
 
 ## Troubleshooting
 
-Run `./bin/xcindex-doctor` — it checks Xcode, `libIndexStore`, the cached
+Run `./bin/xcsym-doctor` — it checks Xcode, `libIndexStore`, the cached
 binary, and index freshness line-by-line with remediation hints. Full
 catalogue in [docs/troubleshooting.md](docs/troubleshooting.md).
 
@@ -154,19 +163,19 @@ make help           # list all dev targets
 need those repos checked out under `tests/fixtures/`. On a fresh clone they
 aren't present and the suites **fail by design** — a silent skip would register
 as a passing test with zero assertions. Either run `make test_ci`
-(sets `XCINDEX_ALLOW_FIXTURE_SKIP=1` and skips them), run `make ci`, which
+(sets `XCSYM_ALLOW_FIXTURE_SKIP=1` and skips them), run `make ci`, which
 fetches them at their pinned SHAs, or
 fetch the fixtures first: `scripts/fetch-fixture.sh tca` and
 `scripts/fetch-fixture.sh swift-log`.
 
 ```
-claude-xcindex/
+xcsym/
 ├── .claude-plugin/plugin.json     # plugin manifest
 ├── .mcp.json                      # MCP server registration
 ├── bin/run                        # launcher
 ├── service/                       # Swift MCP server
 ├── skills/swift-symbols/          # how to read the index, and what it leaves out
-├── commands/                      # /xcindex:setup, /xcindex:status
+├── commands/                      # /xcsym:setup, /xcsym:status
 ├── hooks/                         # session-start.sh, pre-grep.sh
 ├── scripts/                       # dev-only: build.sh, fixtures, benchmarks
 └── Makefile                       # dev task runner (build, test, lint, format)
@@ -202,10 +211,10 @@ the mental model (freshness, DerivedData resolution, USR-first lookups) in
 ```
 Claude Code
     ↓ (MCP over stdio)
-xcindex plugin
+xcsym plugin
 ├── Skill           — how to read the index, and what it leaves out
 ├── Hooks           — freshness warnings + nudge Claude off grep on Swift code
-├── Slash commands  — /xcindex:setup, /xcindex:status
+├── Slash commands  — /xcsym:setup, /xcsym:status
 └── Swift binary    — MCP server, queries IndexStoreDB
     ↓ (reads LMDB)
 DerivedData/Index.noindex/DataStore
@@ -227,10 +236,10 @@ project. Pair it with:
 
 Live LSP features (completion, diagnostics, hover) backed by
 SourceKit-LSP. Different layer: `swift-lsp` is an editor-UI integration
-(no MCP tools the agent can call); `xcindex` exposes semantic queries to
+(no MCP tools the agent can call); `xcsym` exposes semantic queries to
 the agent loop. They don't overlap.
 
-| | `swift-lsp` | `xcindex` |
+| | `swift-lsp` | `xcsym` |
 |---|---|---|
 | Backend | SourceKit-LSP server | `indexstore-db` reader |
 | Source of truth | live Swift source | Xcode build-time index |
@@ -250,9 +259,9 @@ the agent loop. They don't overlap.
 
 ## Other Swift symbol tools
 
-Where `xcindex` sits relative to the closest neighbours:
+Where `xcsym` sits relative to the closest neighbours:
 
-| | `xcindex` | [`block/xcode-index-mcp`](https://github.com/block/xcode-index-mcp) | [SwiftLens](https://github.com/swiftlens/swiftlens) |
+| | `xcsym` | [`block/xcode-index-mcp`](https://github.com/block/xcode-index-mcp) | [SwiftLens](https://github.com/swiftlens/swiftlens) |
 |---|---|---|---|
 | Backend | `indexstore-db` (direct) | `indexstore-db` (direct) | SourceKit-LSP |
 | Packaging | Claude Code plugin (skill + hooks) | Raw MCP server | Raw MCP server |

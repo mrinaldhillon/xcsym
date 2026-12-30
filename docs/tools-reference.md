@@ -1,7 +1,7 @@
 # Tools reference
 
-Every tool lives under the `mcp__xcindex__*` MCP namespace for a
-project-level `.mcp.json` install, or `mcp__plugin_xcindex_xcindex__*` for a
+Every tool lives under the `mcp__xcsym__*` MCP namespace for a
+project-level `.mcp.json` install, or `mcp__plugin_xcsym_xcsym__*` for a
 plugin/marketplace install. You won't
 usually call them by name — Claude picks them from
 natural-language questions — but this page documents the surface for
@@ -324,7 +324,7 @@ range covers a name's backticks, so the new name replaces it whole.
 When the request can't produce a safe plan, `refusal` is populated
 with `{reason, message, remediation}`. Known reasons:
 
-- `disabled_by_env` — `XCINDEX_DISABLE_PLAN_RENAME=1` short-circuits.
+- `disabled_by_env` — `XCSYM_DISABLE_PLAN_RENAME=1` short-circuits.
 - `invalid_identifier` — `newName` is empty, a Swift keyword, or
   contains non-identifier characters.
 - `synthesized_symbol_not_renameable` — the USR resolves to a
@@ -426,7 +426,7 @@ reconciliation. Common codes:
   `compile_commands.json` or `buildServer.json`.
 - `sourcekit_lsp_needs_compile_commands` — .xcodeproj + LSP returned empty.
 
-Run `./bin/xcindex-doctor --install` to install `xcode-build-server`
+Run `./bin/xcsym-doctor --install` to install `xcode-build-server`
 and wire up `compile_commands.json` for the current project.
 
 ---
@@ -436,7 +436,7 @@ and wire up `compile_commands.json` for the current project.
 | Variable                      | Effect                                                                 |
 | ----------------------------- | ---------------------------------------------------------------------- |
 | `SOURCEKIT_LSP_PATH`          | Override the auto-detected sourcekit-lsp binary path.                  |
-| `XCINDEX_DISABLE_PLAN_RENAME` | Set to `1` to make `plan_rename` refuse every request (kill switch).   |
+| `XCSYM_DISABLE_PLAN_RENAME` | Set to `1` to make `plan_rename` refuse every request (kill switch).   |
 | `CLAUDE_PROJECT_DIR`          | The project the session-start hook checks and the server opens at launch; overrides CWD. |
 
 ---

@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in xcindex isn't working as expected.
+description: Something in xcsym isn't working as expected.
 title: "[bug] "
 labels: ["bug"]
 body:
@@ -35,10 +35,10 @@ body:
       required: true
 
   - type: input
-    id: xcindex-version
+    id: xcsym-version
     attributes:
-      label: xcindex version
-      description: Output of `/plugin` (the line for `xcindex`), or the git SHA if installed from source.
+      label: xcsym version
+      description: Output of `/plugin` (the line for `xcsym`), or the git SHA if installed from source.
     validations:
       required: true
 
@@ -62,8 +62,8 @@ body:
   - type: textarea
     id: status-output
     attributes:
-      label: "`/xcindex:status` output"
-      description: Run `/xcindex:status` in Claude Code and paste the full response. Redact any paths you'd rather not share.
+      label: "`/xcsym:status` output"
+      description: Run `/xcsym:status` in Claude Code and paste the full response. Redact any paths you'd rather not share.
       render: text
     validations:
       required: false

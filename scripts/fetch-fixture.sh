@@ -66,7 +66,7 @@ if [[ -z "$TARGET" ]]; then
         Darwin) CACHE_BASE="$HOME/Library/Caches" ;;
         *)      CACHE_BASE="${XDG_CACHE_HOME:-$HOME/.cache}" ;;
     esac
-    TARGET="$CACHE_BASE/claude-xcindex/${FIXTURE}-${TAG}"
+    TARGET="$CACHE_BASE/xcsym/${FIXTURE}-${TAG}"
 fi
 
 mkdir -p "$(dirname "$TARGET")"

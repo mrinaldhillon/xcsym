@@ -6,7 +6,7 @@
 // tests assert against.
 //
 // Pure-Swift, no external dependencies, no executable. Do not import
-// this from the main xcindex package.
+// this from the main xcsym package.
 import PackageDescription
 
 let package = Package(
