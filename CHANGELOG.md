@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-30
+
 ### Added
 - The reminder before a text search also works for `grep`, `rg` and `git grep`
   in the shell. Claude Code has no Grep tool by default on macOS, so it seldom
