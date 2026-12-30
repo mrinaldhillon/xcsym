@@ -27,10 +27,10 @@ echo "==> Building xcsym (${MODE})"
 cd "$SERVICE_DIR"
 
 if [[ "$MODE" == "release" ]]; then
-    swift build -c release
+    swift build -c release --only-use-versions-from-resolved-file
     BINARY=".build/release/xcsym"
 else
-    swift build
+    swift build --only-use-versions-from-resolved-file
     BINARY=".build/debug/xcsym"
 fi
 

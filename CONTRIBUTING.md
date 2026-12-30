@@ -103,6 +103,10 @@ Tests run against a throwaway SwiftPM canary fixture under
 `service/Tests/Fixtures/CanaryApp`. Nothing in your home directory or
 DerivedData is touched.
 
+The scripts build with the dependency versions in `service/Package.resolved`
+and no others, as two packages are followed by branch. To take newer ones, run
+`swift package update` in `service/`, then `make ci`, and commit the file.
+
 Coverage philosophy: **happy path + freshness edge cases**, not 100%.
 One passing test per MCP tool is the confidence bar; deep exhaustive
 coverage on the freshness/DerivedData contracts that are load-bearing

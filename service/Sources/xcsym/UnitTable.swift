@@ -120,7 +120,7 @@ final class UnitReader: Sendable {
     func read() throws -> UnitTable {
         var units: [UnitInfo] = []
         var unreadable: [String] = []
-        try store.unitNames(sorted: false).forEach { nameRef in
+        store.unitNames(sorted: false).forEach { nameRef in
             let name = nameRef.string
             guard let unit = try? store.unit(named: name) else {
                 unreadable.append(name)

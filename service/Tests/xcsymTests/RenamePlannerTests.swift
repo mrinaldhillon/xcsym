@@ -177,7 +177,7 @@ struct RenamePlannerTests {
         let planner = RenamePlanner(querier: stub, isDisabled: false)
         let plan = planner.plan(usr: "s:10Foundation3URLV", newName: "Address")
 
-        let refusal = try? #require(plan.refusal)
+        let refusal = plan.refusal
         #expect(refusal?.reason == "sdk_symbol_rename")
         #expect(refusal?.message.contains(sdkPath) == true)
         #expect(plan.oldName == "URL")
@@ -203,7 +203,7 @@ struct RenamePlannerTests {
         let planner = RenamePlanner(querier: stub, isDisabled: false)
         let plan = planner.plan(usr: "s:7MyApp4FooV", newName: "Bar")
 
-        let refusal = try? #require(plan.refusal)
+        let refusal = plan.refusal
         #expect(refusal?.reason == "synthesized_symbol_not_renameable")
         #expect(plan.ranges.isEmpty)
     }
@@ -445,7 +445,7 @@ struct RenamePlannerTests {
             )
         ]
         let merged = RenamePlanner.reconcile(indexstorePlan, with: lsp)
-        let aRange = try? #require(merged.ranges.first { ($0.path as NSString).lastPathComponent == "A.swift" })
+        let aRange = merged.ranges.first { ($0.path as NSString).lastPathComponent == "A.swift" }
         #expect(aRange?.tier == .yellowDisagreement)
         #expect(aRange?.reasons.contains(.lspDidNotEcho) == true)
         // Must not carry `.sourcekitLspOnly` — that reason means the
@@ -469,7 +469,7 @@ struct RenamePlannerTests {
         let merged = RenamePlanner.reconcile(indexstorePlan, with: lsp)
         // 2 ranges: the A.swift (upgraded to green-verified) + Macros.swift (new yellow-lsp-only)
         #expect(merged.ranges.count == 2)
-        let macroRange = try? #require(merged.ranges.first { ($0.path as NSString).lastPathComponent == "Macros.swift" })
+        let macroRange = merged.ranges.first { ($0.path as NSString).lastPathComponent == "Macros.swift" }
         #expect(macroRange?.tier == .yellowLspOnly)
         #expect(macroRange?.source == .sourcekitLsp)
         #expect(macroRange?.reasons.contains(.sourcekitLspOnly) == true)

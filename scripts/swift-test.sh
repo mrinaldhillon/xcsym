@@ -25,4 +25,4 @@ RUN="$(mktemp -d "${TMP%/}/xcsym-tests-XXXXXX")" || { echo "swift-test.sh: canno
 trap 'rm -rf "$RUN"' EXIT
 mkdir -p "$RUN/tmp" "$RUN/db"
 
-cd "$ROOT/service" && XCSYM_TEST_TMP="$RUN/tmp" XCSYM_DB_DIR="$RUN/db" swift test "$@"
+cd "$ROOT/service" && XCSYM_TEST_TMP="$RUN/tmp" XCSYM_DB_DIR="$RUN/db" swift test --only-use-versions-from-resolved-file "$@"

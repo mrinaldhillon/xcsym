@@ -9,6 +9,8 @@ let package = Package(
         // Follow sourcekit-lsp's main to stay wire-compatible with the
         // upstream indexstore-db pin. Previously pinned to a specific
         // revision; the pin conflicted with sourcekit-lsp's own pin.
+        // Package.resolved holds the revision, and scripts/ build with only
+        // the versions in it.
         .package(url: "https://github.com/swiftlang/indexstore-db.git", branch: "main"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.12.0"),
         // swift-tools-protocols is Apple's minimal Swift package that

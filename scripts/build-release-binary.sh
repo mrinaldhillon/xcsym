@@ -42,8 +42,8 @@ fail() { echo "build-release-binary.sh: $1" >&2; exit 1; }
 uuid_of() { dwarfdump --uuid "$1" | awk '{print $2}'; }
 
 cd "$ROOT/service"
-swift build -c release
-built="$(swift build -c release --show-bin-path)"
+swift build -c release --only-use-versions-from-resolved-file
+built="$(swift build -c release --only-use-versions-from-resolved-file --show-bin-path)"
 [[ -d "$built/xcsym.dSYM" ]] || fail "the build left no $built/xcsym.dSYM"
 
 rm -rf "$OUT"
