@@ -146,7 +146,7 @@ files, so `xcsym` says where they are:
 
 A file can have a current unit for one platform and only older ones for
 another: a package indexed for the Mac, then edited, then indexed for the
-iPhone (ios-kit 0.64.2's language server does this), or an app's simulator
+iPhone (a language server can do this), or an app's simulator
 unit older than its device one. The older units are dropped, so code under
 `#if` that only the other platform compiles is missing from answers, while
 the file reads as current.

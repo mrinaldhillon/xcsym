@@ -29,8 +29,8 @@ Plain `swift test` leaves them in the per-user temporary folder.
 `lint`, `format`, `ci`, `release`). They wrap the dev scripts under
 `scripts/`.
 
-CI runs on your Mac, not on GitHub: GitHub Actions is turned off for this
-repository, because macOS runners are costly and the hosted images lack
+CI runs on your Mac, not on GitHub: this repository has no GitHub Actions
+workflow, because macOS runners are costly and the hosted images lack
 Xcode 27.3. Run `make ci` (`scripts/ci.sh`) before opening a pull request and
 paste its step summary into the description. It runs lint, the hook and
 release-script tests, a release build, the Swift tests, the canary coverage
@@ -74,7 +74,11 @@ version bump**, so get the prefix right.
 | `refactor:` | none | behavior-preserving cleanup |
 | `test:` | none | adding or adjusting tests |
 | `chore:` / `build:` / `ci:` | none | tooling, deps, workflow |
-| `feat!:` (or `BREAKING CHANGE:` in body) | major (X.0.0) | incompatible change |
+| `feat!:` | major (X.0.0) | incompatible change |
+
+For an incompatible change, say what breaks in the subject line. Do not put
+`BREAKING CHANGE:` in the body: the release notes copy everything after it,
+attribution lines such as `Co-Authored-By:` included.
 
 Example body:
 

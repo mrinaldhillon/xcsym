@@ -6,9 +6,8 @@ import Testing
 /// 2.2.6: a stale file's note names what re-indexes it (Xcode, or the
 /// package's own build), and an answer names a file whose code for another
 /// platform (under `#if`) the index has not read since the file changed.
-/// From the feedback on mrinaldhillon/ios-kit#53 and ios-kit 0.64.2, whose
-/// language server indexes local packages for the iPhone beside the older
-/// Mac store.
+/// From the use of a language server that indexes local packages for the
+/// iPhone beside the older Mac store.
 @Suite("Stores and platforms", .serialized)
 struct StoreKindTests {
     static func call(_ tool: String, _ arguments: [String: Value], processor: RequestProcessor = RequestProcessor())
@@ -84,7 +83,7 @@ struct StoreKindTests {
     // MARK: - Two package stores built for different platforms
 
     /// A package indexed for the Mac, then a file edited, then indexed for
-    /// the iPhone simulator: the language server's switch in ios-kit 0.64.2.
+    /// the iPhone simulator, as when a language server switches platform.
     /// Both stores sit under the package's `.build`, the older one no longer
     /// written.
     static func switchedPackage() throws -> (package: URL, phoneStore: String) {
@@ -150,7 +149,7 @@ struct StoreKindTests {
         #expect(status.contains("No indexed source file has changed since the index last read it."))
     }
 
-    /// Pins the comparison measured on kardiya's store (2026-12-11): a new
+    /// Pins the comparison measured on a real app's store (2026-12-11): a new
     /// function in this release, so it has no run on 2.2.5.
     @Test("a dropped platform counts only where the file's conditions tell it from the current ones")
     func platformComparison() {
@@ -161,7 +160,7 @@ struct StoreKindTests {
         #expect(!TargetPlatform.missing(dropped: simulator, current: device, conditions: [.system]))
         // Bench.swift, Probes.swift: #if targetEnvironment(simulator).
         #expect(TargetPlatform.missing(dropped: simulator, current: device, conditions: [.environment]))
-        // ios-kit 0.64.2's switch: the Mac store dropped beside the phone's.
+        // A language server's switch: the Mac store dropped beside the phone's.
         #expect(TargetPlatform.missing(
             dropped: ["arm64-apple-macosx"], current: ["arm64-apple-ios"], conditions: [.system]
         ))

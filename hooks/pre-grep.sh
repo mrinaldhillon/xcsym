@@ -2,7 +2,7 @@
 # xcsym: pre-grep hook (PreToolUse: Grep)
 #
 # When Claude is about to grep Swift/ObjC source, mention the xcsym MCP
-# tools, and ios-kit's rule (0.64.0) for when a word search is also needed:
+# tools, and the rule for when a word search is also needed:
 # a rename, a deletion as unused, every caller before a signature change.
 #
 # Fires only when the Grep call has an explicit Swift/ObjC signal

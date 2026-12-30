@@ -247,8 +247,8 @@ INDEX_DATE=$(/usr/bin/stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$FRESH_REF" 2>/dev/null
 # First what the tools are for: a subagent starts with their names and the
 # skill's description, and no word on when to use them. Then only what the comparison shows; the server judges each file itself, and
 # names what re-indexes it. Xcode re-indexes edited files on its own while the
-# project is open, so no build is prescribed. The last sentence is ios-kit's
-# rule (0.64.0) for when a word search is also needed, with the skill to load.
+# project is open, so no build is prescribed. The last sentence is the rule
+# for when a word search is also needed, with the skill to load.
 PURPOSE="[xcsym] Ask the xcsym MCP tools (find_symbol, then find_references with its usr) where a Swift or"
 PURPOSE="$PURPOSE Objective-C symbol is defined and who uses it, before a text search."
 RULE="For reading who uses a symbol, the answer is enough, and it names any file it has no unit for;"

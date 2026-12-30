@@ -4,7 +4,7 @@ import Testing
 @testable import xcsym
 
 /// plan_rename on names that are written, or used, in an unusual way: each
-/// was a wrong, partial or useless plan (mrinaldhillon/ios-kit#53).
+/// was a wrong, partial or useless plan.
 @Suite("plan_rename and how names are written")
 struct RenameNamesTests {
     private static let swift = """

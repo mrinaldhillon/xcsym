@@ -4,10 +4,10 @@ import Testing
 @testable import xcsym
 
 /// The findings of the v2.2.3 review that touch how sessions read answers
-/// (mrinaldhillon/ios-kit#53): same-named symbols, blast_radius on a file the
-/// index does not know, a file in another checkout, and the plan_rename text.
+/// in a real app: same-named symbols, blast_radius on a file the index does not
+/// know, a file in another checkout, and the plan_rename text.
 @Suite("Review of 2.2.3", .serialized)
-struct KardiyaReviewTests {
+struct AnswerReviewTests {
     static func call(_ tool: String, _ arguments: [String: Value], _ processor: RequestProcessor = RequestProcessor()) async -> String {
         await StalenessTests.text(Dispatcher.handle(name: tool, arguments: arguments, processor: processor))
     }

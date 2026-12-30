@@ -6,7 +6,7 @@ import Testing
 /// A name can also be data: a Codable key, a String raw value, a saved model's
 /// property. Renamed without a word, the code builds and older data no longer
 /// reads. plan_rename does not call the declaration green then, and renames a
-/// property and its coding key together (mrinaldhillon/ios-kit#53).
+/// property and its coding key together.
 @Suite("plan_rename and stored names")
 struct StoredNamesTests {
     private static let source = """

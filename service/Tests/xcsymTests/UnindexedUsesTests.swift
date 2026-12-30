@@ -6,7 +6,7 @@ import Testing
 /// The compiler's index leaves uses out (a typed error in a function type, code
 /// under an `#if` that was not compiled, a file in no target). plan_rename
 /// reads the project's sources for the old name too, and gives a place the
-/// index does not account for as yellow (mrinaldhillon/ios-kit#53).
+/// index does not account for as yellow.
 @Suite("plan_rename and what the index leaves out")
 struct UnindexedUsesTests {
     private static let source = """

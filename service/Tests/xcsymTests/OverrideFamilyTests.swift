@@ -4,7 +4,7 @@ import Testing
 @testable import xcsym
 
 /// A method, its overrides at every level and the requirement it implements
-/// are renamed together, and each has a USR of its own (mrinaldhillon/ios-kit#53).
+/// are renamed together, and each has a USR of its own.
 /// And a range is green only when the old name was read at it: a row the
 /// compiler generated can lie over `Self(...)`, a class header or a macro call.
 @Suite("override families")

@@ -5,8 +5,8 @@ Thanks for contributing to xcsym!
 - Follow Conventional Commits for the PR title (e.g. `feat:`, `fix:`,
   `docs:`, `refactor:`, `test:`, `chore:`, `build:`, `ci:`). The title
   becomes the release-note line via semantic-release.
-- Breaking changes: use `feat!:` or include `BREAKING CHANGE:` in the
-  body so semantic-release bumps the major version.
+- Breaking changes: use `feat!:` and say what breaks in the title. No
+  `BREAKING CHANGE:` in the body: the release notes copy all that follows it.
 -->
 
 ## Summary
