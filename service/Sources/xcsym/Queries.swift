@@ -727,20 +727,20 @@ func loadIndexStoreLibrary() throws -> IndexStoreLibrary {
 /// Path of `libIndexStore.dylib` in the active Xcode installation. Shared by
 /// IndexStoreDB and the raw `IndexStore` reader (`UnitTable`).
 func indexStoreLibraryPath() throws -> String {
-    let candidates: [String?] = [
-        xcrunDerivedToolchainPath(),
-        xcrunContentsPath().map { $0 + "/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/libIndexStore.dylib" },
-        xcrunContentsPath().map { $0 + "/SharedFrameworks/IndexStore.framework/Versions/A/IndexStore" },
-        "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/libIndexStore.dylib",
-        "/Applications/Xcode.app/Contents/SharedFrameworks/IndexStore.framework/Versions/A/IndexStore",
-        "/Applications/Xcode-beta.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/libIndexStore.dylib"
-    ]
-
-    for path in candidates.compactMap({ $0 }) where FileManager.default.fileExists(atPath: path) {
-        return path
-    }
-    throw IndexQuerierError.noIndexStoreLibrary
+    guard let foundIndexStoreLibrary else { throw IndexQuerierError.noIndexStoreLibrary }
+    return foundIndexStoreLibrary
 }
+
+/// Looked for once, at the first use: each look starts `xcrun`, and every store
+/// that is opened asks for the path twice.
+private let foundIndexStoreLibrary: String? = {
+    let isThere = { FileManager.default.fileExists(atPath: $0) }
+    if let path = xcrunDerivedToolchainPath(), isThere(path) { return path }
+    let toolchain = "/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/libIndexStore.dylib"
+    let framework = "/SharedFrameworks/IndexStore.framework/Versions/A/IndexStore"
+    let xcodes = [xcrunContentsPath(), "/Applications/Xcode.app/Contents", "/Applications/Xcode-beta.app/Contents"]
+    return xcodes.compactMap(\.self).flatMap { [$0 + toolchain, $0 + framework] }.first(where: isThere)
+}()
 
 /// Locate `libIndexStore.dylib` via the active toolchain: guard on an SDK
 /// being present (`xcrun --show-sdk-path`), then find `clang` with `xcrun`
