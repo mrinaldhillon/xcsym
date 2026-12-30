@@ -34,6 +34,11 @@
 # Exit: 0 on success (released, or nothing to release), 1 on a failure,
 # 2 on bad usage.
 
+# bash reads a script as it runs it, so an edit during a release changes what is
+# still to run (1.1.0 went out without its program that way). A block it reads
+# to the end first: this one closes on the last line.
+{
+
 set -euo pipefail
 
 REPO="mrinaldhillon/xcsym"
@@ -180,3 +185,5 @@ step "upload v$VERSION" upload "v$VERSION"
 printf '\nrelease: published v%s with its arm64 binary. Complete log: %s\n' "$VERSION" "$FINAL_LOG"
 [[ "$KEEP" == yes ]] && echo "clone kept at $WORK/repo"
 exit 0
+
+}
