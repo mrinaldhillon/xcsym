@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "xcsym": {
-      "command": "${CLAUDE_PLUGIN_ROOT}/bin/run"
+      "command": "${CLAUDE_PLUGIN_ROOT}/launcher/run"
     }
   }
 }

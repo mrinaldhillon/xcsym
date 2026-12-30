@@ -52,7 +52,7 @@ authoritative meanwhile.
 2. If it's listed but neither the `mcp__xcsym__*` (project install) nor
    `mcp__plugin_xcsym_xcsym__*` (plugin install) tools are present, the
    launcher couldn't resolve the Swift binary. Check:
-   - `bin/xcsym` exists and is executable, **or**
+   - `launcher/xcsym` exists and is executable, **or**
    - `service/.build/release/xcsym` exists (from-source build), **or**
    - A matching asset exists at
      <https://github.com/mrinaldhillon/xcsym/releases>.

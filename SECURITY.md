@@ -35,7 +35,7 @@ binary download.
 Reports of particular interest:
 
 - Path traversal or unsanitized shell invocation in the launcher
-  (`bin/run`) or hooks (`hooks/*.sh`).
+  (`launcher/run`) or hooks (`hooks/*.sh`).
 - Binary download integrity — the launcher resolving to an unexpected
   asset.
 - Any way the plugin could be induced to read or write files outside

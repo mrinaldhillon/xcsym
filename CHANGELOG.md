@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- The launcher and the program it fetches are in `launcher/`, no longer in
+  `bin/`. Claude Code puts a plugin's `bin/` on the PATH of its shell, so the
+  launcher was a command named `run` there, in every project. `xcsym-doctor`
+  stays in `bin/` and is still such a command.
+- The manifest names the hosts the plugin reaches: `github.com` and
+  `release-assets.githubusercontent.com`, to fetch the program on first start.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added

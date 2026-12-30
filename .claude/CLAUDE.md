@@ -33,7 +33,9 @@ repository. Its `build` target wraps `scripts/build.sh`, which runs
 `service/.build/release/xcsym`.
 
 Developer scripts live under `scripts/` (e.g. `scripts/build.sh`); they never
-ship with the plugin. Distributed scripts are in `hooks/` and `bin/`.
+ship with the plugin. Distributed scripts are in `hooks/`,
+`launcher/` (starts the server, and keeps its program beside it) and `bin/`.
+Claude Code puts `bin/` on its shell's PATH: only `xcsym-doctor` belongs there.
 
 ## Architecture
 

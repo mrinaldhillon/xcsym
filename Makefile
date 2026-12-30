@@ -6,7 +6,7 @@
 # clone before releasing.
 #
 # Scripts under scripts/ are dev-only and never ship with the plugin.
-# Distributed scripts live in hooks/ and bin/ and are not invoked here.
+# Distributed scripts live in hooks/, launcher/ and bin/ and are not invoked here.
 
 .DEFAULT_GOAL := help
 
@@ -38,9 +38,10 @@ test-hooks: ## Run the bash hook regression tests
 	bash tests/hooks/test-session-start.sh
 	bash tests/hooks/test-pre-grep.sh
 
-test-scripts: ## Run the bash regression tests for the release scripts and the platform floor
+test-scripts: ## Run the bash regression tests for the release scripts, the platform floor and the plugin's layout
 	bash tests/scripts/test-set-plugin-version.sh
 	bash tests/scripts/test-platform-floor.sh
+	bash tests/scripts/test-plugin-layout.sh
 
 ci: ## Run CI locally: lint, hooks, scripts, build, tests, coverage, external fixtures
 	./scripts/ci.sh

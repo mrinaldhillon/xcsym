@@ -209,7 +209,7 @@ Releases are cut on a maintainer's Mac with `make release`
    `plugin.json` and `Version.swift`, builds the binary again with it, commits
    and tags, and creates the GitHub release.
 5. The script uploads the binary as the release's `xcsym` asset and
-   checks GitHub's digest of it against the local one. The `bin/run`
+   checks GitHub's digest of it against the local one. The `launcher/run`
    launcher's `/releases/latest/download/` URL then resolves to it.
    `xcsym.dSYM.zip` goes with it: the names stripped from that binary, to
    read a crash report with

@@ -20,7 +20,7 @@
 #      Conventional Commits since the last tag, writes it into plugin.json and
 #      Version.swift (scripts/set-plugin-version.sh), repeats step 4 with it,
 #      commits, tags, pushes, and creates the GitHub release
-#   6. when a version was published: upload `xcsym` (the file bin/run
+#   6. when a version was published: upload `xcsym` (the file launcher/run
 #      downloads) and `xcsym.dSYM.zip` (to read crash reports with), and check
 #      that GitHub's digests match the local ones
 #

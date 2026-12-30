@@ -198,15 +198,15 @@ fi
 
 section "xcsym binary"
 
-binary="${PLUGIN_ROOT}/bin/xcsym"
+binary="${PLUGIN_ROOT}/launcher/xcsym"
 if [[ -x "$binary" ]]; then
     pass "Binary present: $binary"
 else
     source_build="${PLUGIN_ROOT}/service/.build/release/xcsym"
     if [[ -x "$source_build" ]]; then
-        info "Source build at $source_build — bin/run will symlink it on next launch."
+        info "Source build at $source_build — launcher/run will symlink it on next launch."
     else
-        fail "No xcsym binary yet." "Run make build, or let bin/run download one on first launch."
+        fail "No xcsym binary yet." "Run make build, or let launcher/run download one on first launch."
     fi
 fi
 

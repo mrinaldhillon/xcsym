@@ -9,6 +9,12 @@
   "homepage": "https://github.com/mrinaldhillon/xcsym",
   "repository": "https://github.com/mrinaldhillon/xcsym.git",
   "license": "MIT",
+  "network": {
+    "hosts": [
+      "github.com",
+      "release-assets.githubusercontent.com"
+    ]
+  },
   "keywords": [
     "swift",
     "xcode",

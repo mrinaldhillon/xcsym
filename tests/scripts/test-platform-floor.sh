@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression tests for the platform floor in bin/xcsym-doctor and bin/run.
+# Regression tests for the platform floor in bin/xcsym-doctor and launcher/run.
 #
 # xcsym supports Apple silicon on macOS 27.3+ with Xcode 27.3+. The doctor
 # must fail each unmet requirement by name, and the launcher must refuse an
@@ -7,13 +7,13 @@
 # PATH shims stand in for uname, sw_vers and xcodebuild.
 #
 # Usage: tests/scripts/test-platform-floor.sh [doctor] [run]
-#   (defaults to this checkout's bin/xcsym-doctor and bin/run)
+#   (defaults to this checkout's bin/xcsym-doctor and launcher/run)
 
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DOCTOR="${1:-$ROOT/bin/xcsym-doctor}"
-RUN="${2:-$ROOT/bin/run}"
+RUN="${2:-$ROOT/launcher/run}"
 
 PASS=0
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
@@ -55,13 +55,13 @@ case "$out" in *"supports Apple silicon only"*) ;; *) fail "an Intel Mac should 
 ok 'an Intel Mac fails the doctor'
 
 plugin="$root/plugin"
-mkdir -p "$plugin/bin"
-cp "$RUN" "$plugin/bin/run"
-out=$(PATH="$(shims x86_64 27.3 27.3):$PATH" CLAUDE_PLUGIN_ROOT="$plugin" bash "$plugin/bin/run" </dev/null 2>&1)
+mkdir -p "$plugin/launcher"
+cp "$RUN" "$plugin/launcher/run"
+out=$(PATH="$(shims x86_64 27.3 27.3):$PATH" CLAUDE_PLUGIN_ROOT="$plugin" bash "$plugin/launcher/run" </dev/null 2>&1)
 status=$?
-[[ "$status" -ne 0 ]] || fail "bin/run on an Intel Mac should exit non-zero"
-case "$out" in *"supports Apple silicon only"*) ;; *) fail "bin/run on an Intel Mac should say so, got: $out" ;; esac
-[[ ! -e "$plugin/bin/xcsym" ]] || fail "bin/run on an Intel Mac must not download the arm64 binary"
-ok 'bin/run refuses an Intel Mac before downloading'
+[[ "$status" -ne 0 ]] || fail "launcher/run on an Intel Mac should exit non-zero"
+case "$out" in *"supports Apple silicon only"*) ;; *) fail "launcher/run on an Intel Mac should say so, got: $out" ;; esac
+[[ ! -e "$plugin/launcher/xcsym" ]] || fail "launcher/run on an Intel Mac must not download the arm64 binary"
+ok 'launcher/run refuses an Intel Mac before downloading'
 
 printf '\nAll %d platform-floor checks passed.\n' "$PASS"

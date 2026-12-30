@@ -16,8 +16,8 @@ ask the user before any xcodebuild invocation.
 
 ## 1. Verify the Swift binary
 
-Check that `${CLAUDE_PLUGIN_ROOT}/bin/xcsym` exists and is executable.
-If it doesn't, run `${CLAUDE_PLUGIN_ROOT}/bin/run </dev/null` once to let
+Check that `${CLAUDE_PLUGIN_ROOT}/launcher/xcsym` exists and is executable.
+If it doesn't, run `${CLAUDE_PLUGIN_ROOT}/launcher/run </dev/null` once to let
 the launcher download or symlink the binary (it exits cleanly after
 spawning its subprocess with an immediate EOF on stdin). If download
 fails and the repo contains `service/Package.swift`, offer to fall back

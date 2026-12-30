@@ -172,7 +172,8 @@ fetch the fixtures first: `scripts/fetch-fixture.sh tca` and
 xcsym/
 ├── .claude-plugin/plugin.json     # plugin manifest
 ├── .mcp.json                      # MCP server registration
-├── bin/run                        # launcher
+├── launcher/run                   # starts the server; fetches its program once
+├── bin/xcsym-doctor               # diagnostic, a command in Claude's shell
 ├── service/                       # Swift MCP server
 ├── skills/swift-symbols/          # how to read the index, and what it leaves out
 ├── commands/                      # /xcsym:setup, /xcsym:status

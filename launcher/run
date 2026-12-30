@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Launcher for the xcsym MCP server. Called by Claude Code via .mcp.json.
 #
+# Not in bin/: Claude Code puts a plugin's bin/ on the PATH of its shell, where
+# this would be a command named `run`.
+#
 # Responsibilities:
-#   1. Ensure bin/xcsym (the Swift binary) is present. On first run we
+#   1. Ensure launcher/xcsym (the Swift binary) is present. On first run we
 #      either symlink a from-source build (contributors) or download the
 #      matching release binary from GitHub.
 #   2. Exec into the binary, preserving stdin/stdout so MCP stdio works.
@@ -10,8 +13,8 @@
 set -euo pipefail
 
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-BIN_DIR="${PLUGIN_ROOT}/bin"
-BINARY="${BIN_DIR}/xcsym"
+LAUNCHER_DIR="${PLUGIN_ROOT}/launcher"
+BINARY="${LAUNCHER_DIR}/xcsym"
 
 ensure_binary() {
     # Explicit override wins outright.
@@ -36,12 +39,12 @@ ensure_binary() {
     # Fallback: download the asset from the latest GitHub release of this
     # repository. The /releases/latest/download/ URL is stable and always
     # redirects to whatever the most recent published release has as an
-    # asset — so bin/run doesn't need to parse plugin.json or stay in
+    # asset — so launcher/run doesn't need to parse plugin.json or stay in
     # lockstep with any particular version tag.
     local url="https://github.com/mrinaldhillon/xcsym/releases/latest/download/xcsym"
-    local tmp="${BIN_DIR}/xcsym.download.$$"
+    local tmp="${LAUNCHER_DIR}/xcsym.download.$$"
 
-    mkdir -p "$BIN_DIR"
+    mkdir -p "$LAUNCHER_DIR"
     echo "[xcsym] Downloading xcsym (first launch)..." >&2
     if curl -fL --max-time 60 -o "$tmp" "$url" 2>/dev/null; then
         chmod +x "$tmp"

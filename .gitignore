@@ -15,9 +15,9 @@ DerivedData/
 # semantic-release sentinel (created in CI only)
 .release-version
 
-# The xcsym binary is cached here at runtime by bin/run (never committed)
-bin/xcsym
-bin/xcsym.download.*
+# The xcsym binary is cached here at runtime by launcher/run (never committed)
+launcher/xcsym
+launcher/xcsym.download.*
 
 # Pre-Swift-consolidation Node/TS implementation (removed in v1.x); guard
 # against accidental revival from stashes, old branches, or npm installs.
