@@ -481,7 +481,7 @@ private enum LocatorCase {
 /// inlining an `if case` ladder at every call site and keeps assertion
 /// messages informative when the wrong case is thrown.
 private func assertLocator(
-    _ thrown: (any Error)?,
+    _ thrown: any Error?,
     is expected: LocatorCase,
     sourceLocation: SourceLocation = #_sourceLocation
 ) {

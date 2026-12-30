@@ -6,7 +6,7 @@
 # duplicate imports) without forcing a mechanical reformat of the
 # existing codebase. Rules can be ratcheted up over time.
 
---swiftversion 6.1
+--swiftversion 6.4
 --indent 4
 
 # Exclusions: build output, test fixture (intentionally minimal),
@@ -29,6 +29,9 @@
 --disable redundantType
 --disable hoistPatternLet
 --disable sortImports
+# Would turn every @Test("sentence") into a function named with backticks: a
+# rewrite of 397 tests, not wanted as a side effect of naming the Swift version.
+--disable swiftTestingTestCaseNames
 --disable elseOnSameLine
 --disable redundantReturn
 --disable strongifiedSelf
