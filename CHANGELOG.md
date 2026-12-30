@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-30
+
 ### Changed
 - The launcher and the program it fetches are in `launcher/`, no longer in
   `bin/`. Claude Code puts a plugin's `bin/` on the PATH of its shell, so the
