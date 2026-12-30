@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launcher for the xcsym MCP server. Called by Claude Code via .mcp.json.
+# Launcher for the xcsym MCP server. Called by Claude Code via plugin.json.
 #
 # Not in bin/: Claude Code puts a plugin's bin/ on the PATH of its shell, where
 # this would be a command named `run`.

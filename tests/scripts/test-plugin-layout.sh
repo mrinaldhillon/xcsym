@@ -4,7 +4,7 @@
 # Claude Code puts everything in a plugin's bin/ on the PATH of its shell, so
 # bin/ holds only what is meant as a command (xcsym-doctor). The launcher, which
 # would be a command named `run`, and the program it fetches are in launcher/.
-#   1. every path a manifest, a hook, a command or the skill names is there;
+#   1. every path the manifest, a hook, a command or the skill names is there;
 #   2. the launcher finds, links or fetches the program, in launcher/ alone;
 #   3. the doctor looks for the program where the launcher puts it.
 #
@@ -26,15 +26,21 @@ trap 'rm -rf "$root"' EXIT
 # ── 1: what the shipped files name ───────────────────────────────────────────
 # The program itself is not in the repository; the launcher puts it there.
 named=$(cd "$ROOT" && grep -h -o -E '\$\{CLAUDE_PLUGIN_ROOT\}/[A-Za-z0-9._/-]+' \
-    .mcp.json hooks/hooks.json commands/*.md skills/*/SKILL.md | sed 's#^[^/]*/##' | sort -u)
+    .claude-plugin/plugin.json hooks/hooks.json commands/*.md skills/*/SKILL.md | sed 's#^[^/]*/##' | sort -u)
 [[ -n "$named" ]] || fail "found no path in the shipped files"
 while IFS= read -r path; do
     [[ "$path" == launcher/xcsym ]] && continue
     [[ -f "$ROOT/$path" ]] || fail "a shipped file names $path, which is not there"
 done <<< "$named"
-server=$(plutil -extract mcpServers.xcsym.command raw -o - "$ROOT/.mcp.json")
-[[ -x "$ROOT/${server#*/}" ]] || fail ".mcp.json starts $server, which is not executable"
+server=$(plutil -extract mcpServers.xcsym.command raw -o - "$ROOT/.claude-plugin/plugin.json" 2>/dev/null) ||
+    fail "plugin.json does not say how to start the server"
+[[ -x "$ROOT/${server#*/}" ]] || fail "plugin.json starts $server, which is not executable"
 ok "every path the shipped files name is there: $(printf '%s' "$named" | tr '\n' ' ')"
+
+# At the root it is also this repository's own list of servers: Claude Code then
+# starts the server without a plugin around it, and reports that it failed.
+[[ ! -e "$ROOT/.mcp.json" ]] || fail "the server is declared in plugin.json; .mcp.json must not stand at the root"
+ok 'the server is declared in plugin.json alone'
 
 commands=$(cd "$ROOT" && git ls-files bin | tr '\n' ' ')
 [[ "$commands" == "bin/xcsym-doctor " ]] || fail "bin/ is on Claude's PATH and should hold xcsym-doctor alone, has: $commands"
@@ -50,7 +56,6 @@ program() {
 # plugin <name>: a copy of the shipped scripts, without a program.
 plugin() {
     mkdir -p "$root/$1"
-    cp -R "$ROOT/.mcp.json" "$root/$1/"
     (cd "$ROOT" && git ls-files -co --exclude-standard bin launcher) | while IFS= read -r f; do
         mkdir -p "$root/$1/$(dirname "$f")"
         [[ -e "$ROOT/$f" ]] && cp "$ROOT/$f" "$root/$1/$f"
@@ -67,7 +72,7 @@ echo "\$url" >> "$root/urls"
 cp "$root/asset" "\$out"
 SHIM
 chmod +x "$shim/curl"
-# launch <plugin>: started as Claude Code starts it, by the path in .mcp.json.
+# launch <plugin>: started as Claude Code starts it, by the path in plugin.json.
 launch() {
     CLAUDE_PLUGIN_ROOT="$1" PATH="$shim:$PATH" "$1/${server#*/}" --flag </dev/null 2>/dev/null
 }

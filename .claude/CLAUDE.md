@@ -40,7 +40,7 @@ Claude Code puts `bin/` on its shell's PATH: only `xcsym-doctor` belongs there.
 ## Architecture
 
 Single Swift binary. Claude Code spawns `service/.build/release/xcsym`
-directly via `.mcp.json`; the binary speaks MCP over stdio using the
+through `launcher/run`, as `plugin.json` says; the binary speaks MCP over stdio using the
 official [modelcontextprotocol/swift-sdk](https://github.com/modelcontextprotocol/swift-sdk).
 
 ```
@@ -163,8 +163,10 @@ the session state file stays keyed on the raw CWD.
   A release writes its version there and into
   `service/Sources/xcsym/Version.swift`, which the server reports
   (`scripts/set-plugin-version.sh`); `ServerProcessTests` holds them equal.
-- `.mcp.json` — MCP server registration; uses `${CLAUDE_PLUGIN_ROOT}` so paths
-  resolve wherever Claude Code installs the plugin.
+  Its `mcpServers` registers the server; `${CLAUDE_PLUGIN_ROOT}` makes the path
+  resolve wherever Claude Code installs the plugin. Not in a `.mcp.json` at the
+  root: Claude Code also reads that as this repository's own list of servers,
+  starts the server without a plugin around it, and reports that it failed.
 - `hooks/hooks.json` — declares the `SessionStart`, `SubagentStart` and
   `PreToolUse` (Grep) hooks.
 - `skills/swift-symbols/SKILL.md` — the one skill. Its frontmatter
@@ -176,7 +178,7 @@ the session state file stays keyed on the raw CWD.
 ## Conventions
 
 - Tools are exposed under the `mcp__xcsym__*` namespace (auto-prefixed by
-  Claude Code from the server key in `.mcp.json`) for a project-level
+  Claude Code from the server key) for a project-level
   install, or `mcp__plugin_xcsym_xcsym__*` (pattern
   `mcp__plugin_<plugin>_<server>__`) for a plugin/marketplace install.
 - Always do `find_symbol` → get USR → `find_references`/`find_definition`/

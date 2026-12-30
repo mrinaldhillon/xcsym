@@ -9,6 +9,11 @@
   "homepage": "https://github.com/mrinaldhillon/xcsym",
   "repository": "https://github.com/mrinaldhillon/xcsym.git",
   "license": "MIT",
+  "mcpServers": {
+    "xcsym": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/launcher/run"
+    }
+  },
   "network": {
     "hosts": [
       "github.com",
