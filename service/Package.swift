@@ -12,7 +12,7 @@ let package = Package(
         // Package.resolved holds the revision, and scripts/ build with only
         // the versions in it.
         .package(url: "https://github.com/swiftlang/indexstore-db.git", branch: "main"),
-        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.12.0"),
+        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "1.0.0"),
         // swift-tools-protocols is Apple's minimal Swift package that
         // exposes the typed LanguageServerProtocol messages plus a
         // JSONRPCConnection transport. We spawn sourcekit-lsp as a

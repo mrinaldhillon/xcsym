@@ -15,11 +15,11 @@ enum XcsymServer {
     }
 
     static func register(on server: Server, processor: RequestProcessor) async {
-        await server.withMethodHandler(ListTools.self) { _ in
+        await server.setHandler(for: ListTools.self) { _, _ in
             .init(tools: ToolDefinitions.all)
         }
 
-        await server.withMethodHandler(CallTool.self) { params in
+        await server.setHandler(for: CallTool.self) { params, _ in
             await Dispatcher.handle(name: params.name, arguments: params.arguments, processor: processor)
         }
     }
@@ -950,7 +950,7 @@ extension Dispatcher {
     }
 
     private static func text(_ string: String) -> Tool.Content {
-        .text(text: string, annotations: nil, _meta: nil)
+        .text(string)
     }
 
     private static func error(_ message: String) -> CallTool.Result {

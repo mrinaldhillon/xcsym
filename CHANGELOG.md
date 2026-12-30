@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `plan_rename` no longer adds `compile_commands_missing` to every plan of an
   Xcode project. When sourcekit-lsp finds nothing there,
   `sourcekit_lsp_needs_compile_commands` says why.
+- The MCP library (`swift-sdk`) is 1.0.0, up from 0.12.0. Answers sent at the
+  same time no longer run into each other. A single message over 16 MiB now ends
+  the server, which says so.
 
 ## [1.1.1] - 2026-12-30
 

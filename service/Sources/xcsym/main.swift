@@ -45,8 +45,19 @@ Task {
 
 let transport = StdioTransport()
 try await server.start(transport: transport)
-await server.waitUntilCompleted()
+var failure: Error?
+do {
+    // Returns when Claude Code closes stdin. Throws when the connection fails,
+    // as on a message over the library's limit of 16 MiB.
+    try await server.waitUntilFinished()
+} catch {
+    failure = error
+}
 
-// Normal EOF (Claude Code closed stdin): drain the LSP cache before
-// returning so children exit cleanly rather than via atexit SIGTERM.
+// Either way, drain the LSP cache and close the databases before the end, so
+// children exit cleanly rather than via atexit SIGTERM.
 await processor.shutdownAll()
+if let failure {
+    FileHandle.standardError.write(Data("[xcsym] the connection to Claude Code failed: \(failure)\n".utf8))
+    exit(1)
+}

@@ -50,7 +50,8 @@ Claude Code ──MCP/stdio──▶ xcsym (Swift) ──▶ IndexStoreDB
 The source tree:
 
 - `service/Sources/xcsym/main.swift` — starts the MCP `Server` with a
-  `StdioTransport` and parks on `waitUntilCompleted()`.
+  `StdioTransport` and parks on `waitUntilFinished()`, then closes the
+  databases, also when the connection failed.
 - `service/Sources/xcsym/MCPServer.swift` — tool registration (schemas,
   descriptions) and the `CallTool` dispatcher that formats text output.
   All user-visible strings live here.

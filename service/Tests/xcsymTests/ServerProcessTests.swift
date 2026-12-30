@@ -29,6 +29,20 @@ struct ServerProcessTests {
         #expect(server.process.terminationStatus == 0)
     }
 
+    /// One message over the MCP library's limit of 16 MiB ends the connection
+    /// with an error. The process must still close its databases and say why it
+    /// ends, not crash.
+    @Test("a message over the limit ends the server with a reason")
+    func stopsOnOversizedMessage() throws {
+        let server = try RunningServer()
+        _ = try server.initialize()
+        try server.input.fileHandleForWriting.write(contentsOf: Data(count: (16 << 20) + 1))
+        server.process.waitUntilExit()
+        #expect(server.process.terminationReason == .exit)
+        #expect(server.process.terminationStatus == 1)
+        #expect(server.errorText().contains("[xcsym] the connection to Claude Code failed"))
+    }
+
     @Test("the server reports the plugin's version")
     func reportsPluginVersion() throws {
         let repository = URL(fileURLWithPath: #filePath)
@@ -68,11 +82,15 @@ private final class RunningServer {
     let process = Process()
     let input = Pipe()
     private let output = Pipe()
+    private let errors: URL
     private let folder: URL
 
     init() throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "xcsym-server-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // A file, not a pipe: nobody reads it while the server runs.
+        errors = folder.appending(path: "stderr.txt")
+        try Data().write(to: errors)
         // The build puts the executable next to the test bundle.
         process.executableURL = Bundle(for: RunningServer.self).bundleURL
             .deletingLastPathComponent().appending(path: "xcsym")
@@ -82,13 +100,18 @@ private final class RunningServer {
         process.environment = environment
         process.standardInput = input
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        process.standardError = try FileHandle(forWritingTo: errors)
         try process.run()
     }
 
     deinit {
         if process.isRunning { process.terminate() }
         try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// What the server wrote to its standard error so far.
+    func errorText() -> String {
+        (try? String(contentsOf: errors, encoding: .utf8)) ?? ""
     }
 
     /// Sends `initialize` and returns the server's one-line answer.
