@@ -17,14 +17,21 @@
 #      the arguments under `tool_input`. Malformed or empty input is a silent
 #      no-op, and the hook always exits 0, so the search is never blocked.
 #   5. .h alone is NOT a signal (only .swift/.m/.mm are).
+#   6. It speaks once for each session and each subagent, and only after the
+#      start hook found an index there: that hook leaves the mark it uses up.
 #
-# Self-contained and deterministic: no filesystem or env state is read beyond
-# what each case passes in.
+# Self-contained and deterministic: the marks are in a temporary folder of the
+# test's own.
 
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="${SCRIPT_DIR}/../../hooks/pre-grep.sh"
+
+TMPDIR=$(mktemp -d)
+export TMPDIR
+trap 'rm -rf "$TMPDIR"' EXIT
+MARKS="$TMPDIR/xcsym-reminders"
 
 PASS=0
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
@@ -33,7 +40,8 @@ ok()   { printf 'PASS: %s\n' "$1"; PASS=$((PASS + 1)); }
 # run_env <tool_input_json>: wrap the Grep tool's arguments in the PreToolUse
 # stdin envelope Claude Code sends.
 run_env() {
-    run_stdin "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Grep\",\"tool_input\":$1}"
+    mkdir -p "$MARKS/s1"
+    run_stdin "{\"session_id\":\"s1\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Grep\",\"tool_input\":$1}"
 }
 
 # run_shell <grep|rg|git-grep> <command>: the same for the Bash tool. The word
@@ -41,7 +49,8 @@ run_env() {
 run_shell() {
     local json
     json=$(printf '%s' "$2" | python3 -I -c 'import json, sys; print(json.dumps(sys.stdin.read()))')
-    run_stdin "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":$json}}" "$1"
+    mkdir -p "$MARKS/s1"
+    run_stdin "{\"session_id\":\"s1\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":$json}}" "$1"
 }
 
 # run_stdin <raw_payload> [argument]: deliver a raw payload on stdin.
@@ -123,6 +132,27 @@ assert_nudged 'the Grep tool: a list of globs with Swift'
 run_env '{"pattern":"UnitReader","glob":"**/*.SWIFT"}'
 assert_nudged 'the glob extension match is case-insensitive'
 
+# Several patterns, groups, labels and the ends of a declaration
+nudged grep     "grep -rn -e 'UnitReader' -e 'UnitTable' Sources" 'UnitReader, UnitTable'
+nudged grep     "grep -rn -e UnitReader -e 'could not' Sources" 'UnitReader'
+nudged grep     "grep -rnE '(delete|remove)User' Sources" 'deleteUser, removeUser'
+nudged grep     "grep -rnE 'fetch(User|Account)' Sources" 'fetchUser, fetchAccount'
+nudged grep     "grep -rn 'fetch\\(User\\|Account\\)' Sources" 'fetchUser, fetchAccount'
+nudged grep     "grep -rnE 'func (load|save)\\(' Sources" 'load, save'
+nudged rg       "rg -n '(func|var) (refresh|reload)\\b' -g '*.swift'" 'refresh, reload'
+nudged grep     "grep -rnE '(public |private )?static func (load|save)' Sources" 'load, save'
+nudged grep     "grep -rnE '^\\s*(public\\s+)?final class UnitReader' Sources" 'UnitReader'
+nudged grep     "grep -rn 'fetchUser(id:' --include='*.swift' ." 'fetchUser'
+nudged grep     "grep -rn -e '-> UnitReader' Sources" 'UnitReader'
+nudged grep     "grep -rn '<UnitReader>' Sources" 'UnitReader'
+nudged grep     "grep -rn 'let user = ' Sources" 'user'
+# Options that take a value of their own
+nudged rg       "rg --color never -n UnitReader -g '*.swift'" 'UnitReader'
+nudged grep     'grep --exclude-dir .build -rn UnitReader Sources' 'UnitReader'
+# A comment above the search
+nudged grep     "# where's UnitReader used
+grep -rn UnitReader Sources # it's here" 'UnitReader'
+
 # ── What the note says ───────────────────────────────────────────────────────
 # The index has no entries for files outside the Xcode build, so a word search
 # still finds uses it misses (#9). The note must not promise "no false
@@ -131,10 +161,11 @@ run_shell grep 'grep -rn "UnitReader" Sources'
 ctx=$(text)
 case "$ctx" in *"no false positives"*|*"instead of"*) fail "the note overclaims the index: '$ctx'" ;; esac
 case "$ctx" in
-    *"before a rename, a deletion or a signature change, do both"*) ;;
+    *"a rename, a deletion or a signature change needs both"*) ;;
     *) fail "the note does not say when a word search is also needed: '$ctx'" ;;
 esac
 case "$ctx" in *find_symbol*find_references*) ;; *) fail "the note does not name the tools: '$ctx'" ;; esac
+(( $(wc -w <<< "$ctx") <= 50 )) || fail "the note is $(wc -w <<< "$ctx") words long"
 # find_symbol lists the project's symbols only; find_references also takes the
 # name of one of Apple's, such as TextField.
 case "$ctx" in
@@ -153,6 +184,20 @@ silent grep 'grep -rnE "^\\s*(public |private )?(func|struct|enum) " Sources'
 silent grep 'grep -rn "case .unavailable" Sources'
 silent rg   "rg -n 'Session.swift' -g '*.swift' ."
 silent rg   "rg --files -g '*.swift' UnitReader"
+
+silent grep "grep -rn 'let the user' Sources"
+silent grep "grep -rn 'in case the user' Sources"
+silent grep "grep -rn 'protocol error' Sources"
+silent grep "grep -rn 'class name' Sources"
+silent grep "grep -rnE '(delete|remove) button' Sources"
+silent grep "grep -rn 'Error: could not open' Sources"
+silent grep "grep -rn '\\w*Reader' Sources"
+
+# ── Not the current code → silent ────────────────────────────────────────────
+# The index holds only the code as it is now.
+silent git-grep 'git grep -n UnitReader 92415245a70e -- Sources'
+silent git-grep 'git grep -n UnitReader v1.2.0 -- Sources'
+silent git-grep "git grep -n UnitReader HEAD~3 Sources"
 
 # ── Not the project's Swift → silent ─────────────────────────────────────────
 silent grep 'grep -n "func refresh" Sources/Index/Queries.swift'
@@ -213,6 +258,32 @@ assert_silent 'the Grep tool: a *.h glob'
 run_env '{"pattern":"UnitReader","path":"Sources/App/View.swift"}'
 assert_silent 'the Grep tool: one file already chosen'
 
+# ── Once for each session and subagent, where there is an index ──────────────
+# ask <session> [agent]: one search by that session or subagent.
+ask() {
+    run_stdin "{\"session_id\":\"$1\",${2:+\"agent_id\":\"$2\",}\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -rn UnitReader Sources\"}}" grep
+}
+ask s2
+assert_silent 'no mark of the start hook, so no index: no note'
+mkdir -p "$MARKS/s2" "$MARKS/s2.a1"
+ask s2
+assert_nudged 'the first search of a session gets the note'
+ask s2
+assert_silent 'the second does not'
+ask s2 a1
+assert_nudged 'a subagent gets its own'
+ask s2 a1
+assert_silent 'once'
+ask s2 a2
+assert_silent 'a subagent started without an index gets none'
+mkdir -p "$MARKS/s2"
+run_stdin '{"session_id":"s2","tool_name":"Bash","tool_input":{"command":"grep -rn TODO Sources"}}' grep
+assert_silent 'a search for text'
+ask s2
+assert_nudged 'does not use up the note'
+ask '../s1'
+assert_silent 'an id that is no plain word is not looked up'
+
 # ── hooks.json starts it for each command ────────────────────────────────────
 hooks="${SCRIPT_DIR}/../../hooks/hooks.json"
 wired=$(python3 -I - "$hooks" <<'PY'
@@ -231,7 +302,7 @@ ok 'hooks.json starts the hook for the Grep tool, grep, rg and git grep'
 # ── Envelope contract ────────────────────────────────────────────────────────
 # Arguments at the top level (no tool_input wrapper) are not what Claude Code
 # sends; matching them would mask a broken envelope parse.
-run_stdin '{"tool_name":"Grep","pattern":"UnitReader","glob":"*.swift"}'
+run_stdin '{"session_id":"s1","tool_name":"Grep","pattern":"UnitReader","glob":"*.swift"}'
 assert_silent 'top-level args without the tool_input envelope are ignored'
 
 # ── Malformed / empty input → silent no-op, never blocks ─────────────────────

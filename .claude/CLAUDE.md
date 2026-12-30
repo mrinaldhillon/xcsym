@@ -92,6 +92,12 @@ add a dispatch case in `Dispatcher.handle`, add a `handle<Op>` method on
 
 ### Contracts that must stay in sync
 
+- **Text Claude reads**: the server's `instructions` (`XcsymServer`), the tools'
+  descriptions (`ToolDefinitions`), the notes of the two hooks, the skill and the
+  commands. Every session pays for the first three. Say a thing in one of them,
+  the nearest to where it is needed, without reasons, history or other plugins'
+  names. The start note alone repeats the instructions, in one sentence
+  (`hooks/session-start.sh` says why).
 - **Op dispatch**: each `op` string in `Request` (Models.swift) must have a
   matching case in `RequestProcessor.handle` and a corresponding MCP tool in
   `ToolDefinitions.all`.
@@ -115,7 +121,7 @@ IndexStoreDB closes each database and saves it for the next start.
 
 Xcode re-indexes edited files on its own while the project is open, and on a
 build (in the app or with `xcodebuild`); a local package's own store is
-re-indexed by `swift build --build-tests` or a language server's start. The
+re-indexed by `swift build --build-tests` or a language server. The
 plugin never builds. Staleness is decided per file by the server from the
 index's own dates: a file is stale when it changed after the newest unit that
 answers for it (`IndexQuerier.fileState`), whoever changed it, and stops being
@@ -134,6 +140,10 @@ what differs, is named too (`UnitTable.otherPlatformGaps`,
   session and, with `--subagent`, of each subagent: what the tools are for, and
   how many Swift files are newer than the store's newest write. For a subagent
   it must be the `SubagentStart` JSON, as Claude Code drops plain text there.
+- Where it finds an index, `hooks/session-start.sh` leaves a mark: an empty
+  folder `$TMPDIR/xcsym-reminders/<session>[.<subagent>]`. `hooks/pre-grep.sh`
+  speaks only where that mark is, and removes it: one reminder for each session
+  and subagent, none without an index.
 
 Hooks **warn, never act** — no automatic builds. This is deliberate.
 
@@ -155,8 +165,8 @@ a wrong one. `WorkspacePath` comparisons resolve symlinks on both sides,
 since Xcode records real paths. `hooks/session-start.sh` and
 `bin/xcsym-doctor` mirror the same logic in bash so they can warn or
 diagnose before any MCP call; both discover the project from the physical
-CWD (BSD `find` does not descend into a symlinked starting directory), while
-the session state file stays keyed on the raw CWD.
+CWD (BSD `find` does not descend into a symlinked starting directory), and
+neither looks above the top folder of the git repository.
 
 ## Plugin packaging
 

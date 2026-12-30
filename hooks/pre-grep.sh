@@ -5,15 +5,20 @@
 # symbol, name the xcsym tools that answer it, and when a word search is needed
 # all the same: a rename, a deletion, a signature change.
 #
-# It speaks only when both hold:
+# It speaks once for each session and each subagent, and again after a
+# compaction, and only where the project has an index: hooks/session-start.sh
+# leaves a mark for that, an empty folder, which the note uses up.
+#
+# And only when both hold:
 #   - the search covers the project's Swift or Objective-C files: by a glob, a
 #     file type, a wildcard, or a Sources or Tests folder. Not inside a file
-#     already chosen, where a text search is the right tool, and not as a filter
-#     on a pipe (a build log);
+#     already chosen, where a text search is the right tool, not as a filter on a
+#     pipe (a build log), and not in a past commit, which the index does not hold;
 #   - what it looks for is a symbol by its form: a declaration word with a name
 #     (`func refresh`), or a name that mixes capitals and small letters
 #     (`UnitReader`, `.fetchUser(`), alone or as at least half of a list. A
-#     plain lowercase word can be a function or just text, and gets no note.
+#     plain lowercase word can be a function or just text, and gets no note, nor
+#     does an English phrase such as `let the user`.
 # These forms come from some 1,200 searches Claude made in Swift projects: about
 # half looked for a symbol.
 #
@@ -32,6 +37,14 @@ PAYLOAD=$(cat 2>/dev/null || true)
 shopt -s nocasematch
 case "$PAYLOAD" in *swift*|*objc*|*.m*|*sources*|*tests*) ;; *) exit 0 ;; esac
 shopt -u nocasematch
+
+# The mark. Inside a command the quotes are escaped, so this finds the fields of
+# the input itself.
+field() { [[ "$PAYLOAD" =~ \"$1\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9_-]+)\" ]] && printf '%s' "${BASH_REMATCH[1]}"; }
+SESSION=$(field session_id) || exit 0
+AGENT=$(field agent_id) || AGENT=""
+MARK="${TMPDIR:-/tmp}/xcsym-reminders/$SESSION${AGENT:+.$AGENT}"
+[[ -d "$MARK" ]] || exit 0
 
 # plutil ships with macOS and parses JSON without a python3 start.
 json_field() {
@@ -66,33 +79,78 @@ function symbol(s,    n, i, part, mixed) {
     return mixed
 }
 
-# The name after a declaration word in s, or "".
-function declared(s,    name) {
+# The name after a declaration word in s, or "". A lowercase name is one only
+# where the words around it are code: "let user =", not "let the user".
+function declared(s,    before, word, name, after) {
     while (match(s, /(^|[^A-Za-z0-9_.])(func|class|struct|enum|protocol|actor|extension|typealias|associatedtype|macro|var|let|case) +[A-Za-z_][A-Za-z0-9_][A-Za-z0-9_]+/)) {
+        before = substr(s, 1, RSTART)
         name = substr(s, RSTART, RLENGTH)
-        s = substr(s, RSTART + RLENGTH)
-        sub(/.* /, "", name)
-        if (name !~ /^(func|class|struct|enum|protocol|actor|extension|var|let|case|static|final|init|some|any)$/) return name
-        s = name s
+        after = substr(s, RSTART + RLENGTH)
+        sub(/^[^A-Za-z]/, "", name)
+        word = name
+        sub(/ .*/, "", word); sub(/.* /, "", name)
+        if (name ~ /^(func|class|struct|enum|protocol|actor|extension|var|let|case|static|final|init|some|any)$/) { s = name after; continue }
+        if (after ~ /^\001/) return ""
+        if (word == "func") return name
+        if (word !~ /^(var|let|case)$/) { if (name ~ /[A-Z]/) return name }
+        else if (before ~ /^[^A-Za-z]*((public|private|internal|fileprivate|open|package|static|final|class|override|lazy|weak|unowned|nonisolated|indirect|if|guard|while|for|else)[^A-Za-z]+)*[a-z]?$/ && (name ~ /[A-Z]/ || after ~ /^ *([:=({,<\002]|$)/)) return name
+        s = after
     }
     return ""
 }
 
+# A pattern with its groups written out: "(load|save)User" is "loadUser|saveUser".
+# A parenthesis that groups nothing becomes \002 or \003, so that it stays one.
+function writtenOut(p,    first, last, body, rest, i, c, depth, from, to, head, tail, n, choice, all, rounds) {
+    while (match(p, /\([^(]*$/)) {
+        if (++rounds > 40 || length(p) > 4000) return ""
+        first = RSTART
+        rest = substr(p, first + 1)
+        last = index(rest, ")")
+        if (!last) { p = substr(p, 1, first - 1) "\002" rest; continue }
+        body = substr(rest, 1, last - 1)
+        rest = substr(rest, last + 1)
+        if (body ~ /^\?<?[=!]/) { p = substr(p, 1, first - 1) rest; continue }
+        if (body !~ /\|/ && body !~ /^\?:/ && rest !~ /^[?*+]/) {
+            p = substr(p, 1, first - 1) "\002" body "\003" rest
+            continue
+        }
+        sub(/^\?:/, "", body)
+        sub(/^[?*+]/, "", rest)
+        # The branch the group stands in: back to a "|" or "(" of its own level.
+        depth = 0
+        for (from = first - 1; from > 0; from--) {
+            c = substr(p, from, 1)
+            if (c == ")") depth++
+            else if (depth && c == "(") depth--
+            else if (!depth && c ~ /[(|]/) break
+        }
+        to = match(rest, /[|)]/) ? RSTART : length(rest) + 1
+        head = substr(p, from + 1, first - 1 - from)
+        tail = substr(rest, 1, to - 1)
+        n = split(body, choice, "|")
+        all = ""
+        for (i = 1; i <= n; i++) all = all (i > 1 ? "|" : "") head choice[i] tail
+        p = substr(p, 1, from) all substr(rest, to)
+    }
+    return p
+}
+
 # The symbols of a pattern joined by ", ", when they are at least half of it.
-function symbols(p,    n, i, part, s, name, found, shown, listed, list, group, isKeyword) {
+# \001 stands for characters the pattern leaves open: "\w*Reader" is no name.
+function symbols(p,    n, i, part, s, name, found, shown, listed, list) {
     if (p ~ /TODO|FIXME|MARK:/) return ""
     gsub(/\\s|\[\[:(space|blank):\]\]/, " ", p)
     gsub(/\\[bB<>]/, "", p)
-    # A group of lowercase words: (class|struct) counts as a declaration word,
-    # (public |private )? as nothing.
-    while (match(p, /\\?\((\?:)?[a-z \\|]*\\?\)[?*+]?/)) {
-        group = substr(p, RSTART, RLENGTH)
-        isKeyword = group ~ /func|class|struct|enum|protocol|actor|extension|typealias|var|let|case/
-        p = substr(p, 1, RSTART - 1) (isKeyword ? " func " : " ") substr(p, RSTART + RLENGTH)
-    }
-    gsub(/\\\|/, "|", p)
+    gsub(/\\[wWdDS]/, "\001", p)
+    gsub(/\\[][]/, " ", p)
+    gsub(/\[\^[^]]*\]|\[[^]A-Za-z0-9]*\]/, " ", p)
+    gsub(/\[[^]]*-[^]]*\]/, "\001", p)
+    if (extended) { gsub(/\\\(/, "\002", p); gsub(/\\\)/, "\003", p) }
     gsub(/\\/, "", p)
     gsub(/ [*+?]/, " ", p)
+    gsub(/\001[*+?]/, "\001", p)
+    p = writtenOut(p)
     n = split(p, part, "|")
     for (i = 1; i <= n; i++) {
         s = part[i]
@@ -101,8 +159,9 @@ function symbols(p,    n, i, part, s, name, found, shown, listed, list, group, i
         if (s ~ /^@/ || s ~ /^import /) continue
         name = declared(s)
         if (name == "") {
-            gsub(/^[ .:<({[]+|[ .:<>(){}?!=,$*+]+$/, "", s)
-            sub(/\]$/, "", s)
+            # A call with its first label: fetchUser(id:
+            if (s ~ /^[ .]*[A-Za-z_][A-Za-z0-9_.]*\002[A-Za-z_][A-Za-z0-9_]*:/) sub(/\002.*/, "", s)
+            gsub(/^[] .:<>({[\002\003-]+|[] .:<>(){}?!=,$*+\002\003[]+$/, "", s)
             if (symbol(s)) name = s
         }
         if (name == "") continue
@@ -130,22 +189,25 @@ function choose(option, value) {
 # --- the shell command -------------------------------------------------------
 
 # The words w[1...count] of one simple command.
-function simple(    i, x, tool, pattern, hasPattern, ended, takesValue, name, value) {
+function simple(    i, x, places, tool, pattern, hasPattern, ended, takesValue, name, value) {
     for (i = 1; i <= count && (w[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || w[i] ~ /^(command|time|do|then|else|if|while|!)$/); i++) ;
     tool = w[i]
     sub(/.*\//, "", tool)
     if (tool == "git" && w[i + 1] == "grep") { tool = "git-grep"; i++ }
     if (tool != ENVIRON["ONLY"]) return
-    takesValue = tool == "rg" ? "^-[A-Za-z]*[ABCmrEjM]$|^--(max-count|replace|context|after-context|before-context|sort)$" \
-                              : "^-[A-Za-z]*[ABCmd]$|^--(max-count|context|after-context|before-context)$"
+    takesValue = tool == "rg" ? "^-[A-Za-z]*[ABCmrEjMdT]$|^--(replace|sortr?|colors?|max-(depth|columns|filesize)|threads|encoding|engine|type-(not|add)|ignore-file|pre(-glob)?|(context|path)-separator)$" \
+                              : "^-[A-Za-z]*[ABCmdD]$|^--(exclude(-dir|-from)?|label|binary-files|directories|devices|max-depth|threads)$"
+    takesValue = takesValue "|^--(max-count|context|after-context|before-context)$"
     typed = swift = 0
+    extended = tool == "rg"
     for (i++; i <= count; i++) {
         x = w[i]
-        if (x ~ /^(&|[0-9])?[<>]/) { if (x ~ /[<>]$/) i++; continue }
-        if (!ended && x == "--") { ended = 1; continue }
+        if (!quoted[i] && x ~ /^(&|[0-9])?[<>]/) { if (x ~ /[<>]$/) i++; continue }
+        if (!ended && x == "--") { ended = 1; if (tool == "git-grep" && places) return; continue }
         if (!ended && x ~ /^-./) {
             if (x ~ /^--files$|^-[A-Za-z]*[vf]$|^--(invert-match|file)/) return
-            if (x ~ /^-[A-Za-z]*e$|^--regexp$/) { pattern = w[++i]; hasPattern = 1 }
+            if (x ~ /^-[A-Za-z]*[EP]|^--(extended|perl)-regexp$/) extended = 1
+            if (x ~ /^-[A-Za-z]*e$|^--regexp$/) { pattern = pattern (hasPattern ? "|" : "") w[++i]; hasPattern = 1 }
             else if (x ~ /^(-g|-t|--glob|--iglob|--type|--include)$/) { choose(x, w[++i]) }
             else if (x ~ /^--(glob|iglob|type|include)=/) {
                 name = value = x
@@ -157,14 +219,19 @@ function simple(    i, x, tool, pattern, hasPattern, ended, takesValue, name, va
             continue
         }
         if (!hasPattern) { pattern = x; hasPattern = 1; continue }
+        # git grep takes commits before the folders, or before a "--".
+        if (tool == "git-grep" && !ended) {
+            if (x ~ /^(HEAD|main|master|[0-9a-f]+|v?[0-9]+\.[0-9.]+.*|origin\/.*)$|[~^]|@\{/ && x !~ /^[a-f]+$/) return
+            places++
+        }
         if (x ~ /\*/ && isSwift(x) || !typed && isFolder(x)) folder = 1
     }
     # A folder counts only when no option names other files, wherever it stands.
     if (hasPattern && (swift || folder && !typed) && answer == "") answer = symbols(pattern)
 }
 function flush() {
-    if (inWord) w[++count] = word
-    word = ""; inWord = 0
+    if (inWord) { w[++count] = word; quoted[count] = isQuoted }
+    word = ""; inWord = isQuoted = 0
 }
 function endCommand() {
     flush()
@@ -204,7 +271,8 @@ function shell(line,    i, c, d, quote, size) {
             if (c == quote) quote = ""
             else if (c == "\\" && d ~ /["\\$`]/) { word = word d; i++ }
             else word = word c
-        } else if (c == "\047" || c == "\"") { quote = c; inWord = 1 }
+        } else if (c == "\047" || c == "\"") { if (!inWord) isQuoted = 1; quote = c; inWord = 1 }
+        else if (c == "#" && !inWord) { while (i < size && substr(line, i + 1, 1) != "\n") i++ }
         else if (c == "\\") { if (d != "\n") { word = word d; inWord = 1 } i++ }
         else if (c == " " || c == "\t") flush()
         else if (c == "&" && (d == ">" || word ~ />$/)) { word = word c; inWord = 1 }
@@ -217,6 +285,7 @@ function shell(line,    i, c, d, quote, size) {
 BEGIN {
     if (ENVIRON["ONLY"] != "") shell(ENVIRON["COMMAND"])
     else {
+        extended = 1
         if (ENVIRON["GLOB"] != "") choose("--glob", ENVIRON["GLOB"])
         if (ENVIRON["TYPE"] != "") choose("--type", ENVIRON["TYPE"])
         if (swift || !typed && isFolder(ENVIRON["WHERE"])) answer = symbols(ENVIRON["PATTERN"])
@@ -225,6 +294,8 @@ BEGIN {
 }' 2>/dev/null </dev/null) || exit 0
 
 [[ -z "$NAMES" ]] && exit 0
+# Of two searches at the same time, one removes the mark and speaks.
+rmdir "$MARK" 2>/dev/null || exit 0
 
 # NAMES holds letters, digits, dots, underscores, commas and spaces: nothing
 # that is special in JSON.
@@ -232,7 +303,7 @@ cat <<JSON
 {
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",
-    "additionalContext": "[xcsym] This text search looks for a symbol (${NAMES}). The xcsym MCP tools answer that from Xcode's index: find_symbol says where the project declares it; find_references, with that usr or the name of an Apple API, says who uses it, without comments, strings and other symbols of the same name. The answer names any file the index has nothing for; before a rename, a deletion or a signature change, do both."
+    "additionalContext": "[xcsym] This text search looks for a symbol (${NAMES}). xcsym's find_symbol says where the project declares it, and find_references, with that usr or the name of an Apple API, who uses it, without comments, strings and namesakes; a rename, a deletion or a signature change needs both searches."
   }
 }
 JSON

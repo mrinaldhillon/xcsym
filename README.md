@@ -138,8 +138,9 @@ and the Swift patterns `plan_rename` is tested on in
 ## Skill & hooks
 
 - **`swift-symbols`** — how to read the index's answers and what they leave out, for finding uses, planning a refactor, renaming, changing a signature or deleting code.
-- **`SessionStart` and `SubagentStart` hooks** — say what the tools are for and how fresh the index is, to the session and to each subagent before its first step. An agent in a git worktree is told about that worktree's index.
-- **`PreToolUse` hook** (Grep, and `grep`, `rg` and `git grep` in the shell) — when a search covers the project's Swift or Objective-C files and looks for a symbol (`func refresh`, `UnitReader`, `.fetchUser(`), it names the tools that answer it, and when a word search is needed all the same. Searches for text, inside one file or on a pipe get no note. It never blocks a search.
+- **Server instructions** — what the tools answer and which to call first. Claude Code gives them to a session at its start, before any tool's description.
+- **`SessionStart` and `SubagentStart` hooks** — say in one sentence what the tools are for, and how fresh the index is, to the session and to each subagent before its first step. An agent in a git worktree is told about that worktree's index. They say nothing where there is no Xcode project, or in a Swift package that Xcode never opened.
+- **`PreToolUse` hook** (Grep, and `grep`, `rg` and `git grep` in the shell) — when a search covers the project's Swift or Objective-C files and looks for a symbol (`func refresh`, `UnitReader`, `.fetchUser(`), it names the tools that answer it, and when a word search is needed all the same. It speaks once for each session and each subagent, and only where the project has an index. Searches for text, inside one file, on a pipe or in a past commit get no note. It never blocks a search.
 
 ## Troubleshooting
 

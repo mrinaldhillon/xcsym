@@ -208,15 +208,20 @@ section "Xcode project"
 
 if [[ -z "$PROJECT" ]]; then
     # Mirrors hooks/session-start.sh#find_project: CWD two levels deep, the
-    # parent one level (a sibling repo's project is not ours), prefer
-    # .xcworkspace. Exclude the auto-generated workspace nested inside a
+    # parent one level (a sibling repo's project is not ours) and never above
+    # the git repository, prefer .xcworkspace. Exclude the auto-generated workspace nested inside a
     # *.xcodeproj: find emits it in traversal order, so it can shadow a real
     # root workspace that sorts later — and its basename ("project") then
     # poisons the DerivedData container lookup below.
     # Physical CWD: find does not descend into a symlinked starting point.
     here=$(pwd -P)
     for d in "$here" "$(dirname "$here")"; do
-        if [[ "$d" == "$here" ]]; then depth=2; else depth=1; fi
+        if [[ "$d" == "$here" ]]; then
+            depth=2
+        else
+            depth=1
+            if [[ -e "$here/.git" ]]; then break; fi
+        fi
         for ext in xcworkspace xcodeproj; do
             found=$(find "$d" -maxdepth "$depth" -name "*.$ext" ! -path "*/Pods/*" ! -path "*/.git/*" ! -path "*.xcodeproj/*" 2>/dev/null | head -1)
             if [[ -n "$found" ]]; then

@@ -2,15 +2,25 @@
 # xcsym: session-start hook, for a session (SessionStart) and, with --subagent,
 # for each subagent (SubagentStart)
 #
-# If a .xcodeproj / .xcworkspace lives in the current working directory, say
-# what the xcsym MCP tools are for, check the project's index freshness and
-# emit a short note so Claude knows whether to trust their results. (Per-file
+# If a .xcodeproj / .xcworkspace lives in the current working directory, or
+# Xcode has opened the package there, check the project's index freshness and
+# emit a short note so Claude knows whether to trust the answers. (Per-file
 # staleness is decided by the server from the index's own unit dates; this note
 # is the cheap whole-project view.)
 #
-# Why a hook: its text is there before a subagent's first step. The server's
-# `instructions` reach a subagent only after its first tool call (seen with
-# Claude Code 2.1.358).
+# The note is worded as facts. Claude Code's documentation warns that text which
+# reads like system instructions can be taken for a prompt injection:
+# https://code.claude.com/docs/en/hooks#add-context-for-claude
+#
+# Where there is an index it also leaves a mark for hooks/pre-grep.sh, which
+# speaks once for each mark: an empty folder in the temporary folder, named after
+# the session, or the session and the subagent.
+#
+# It also says in one sentence what the tools are for. The server's instructions
+# (MCPServer.swift) say more, but reach a subagent only after its first tool
+# call, and in a session they do less alone: in six trial sessions each, Claude
+# made 21 calls of these tools with the sentence, and 10 without it (Claude Code
+# 2.1.358, 2026-12-30).
 #
 # Exit 0 always — a missing index is informative, not fatal.
 
@@ -53,9 +63,21 @@ CWD="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 # session started in a subfolder, still finds the project.
 INPUT=""
 if [[ ! -t 0 ]]; then INPUT=$(cat 2>/dev/null || true); fi
+input_field() { printf '%s' "$INPUT" | plutil -extract "$1" raw -o - - 2>/dev/null || true; }
 AGENT_DIR=""
+MARK=""
 if [[ -n "$INPUT" ]]; then
-    AGENT_DIR=$(printf '%s' "$INPUT" | plutil -extract cwd raw -o - - 2>/dev/null || true)
+    AGENT_DIR=$(input_field cwd)
+    MARK=$(input_field session_id)
+    if [[ "$SUBAGENT" == yes ]]; then MARK="$MARK.$(input_field agent_id)"; fi
+fi
+# The mark of an earlier start of this session (it was resumed, or compacted)
+# goes first: the index can be gone since.
+if [[ "$MARK" =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?$ ]]; then
+    MARK="${TMPDIR:-/tmp}/xcsym-reminders/$MARK"
+    rmdir "$MARK" 2>/dev/null || true
+else
+    MARK=""
 fi
 if [[ -d "$AGENT_DIR" && "$AGENT_DIR" != "$CWD" ]]; then
     in_git() { git -C "$1" rev-parse --path-format=absolute "$2" 2>/dev/null || true; }
@@ -87,10 +109,17 @@ find_project() {
     # (repo/App/App.xcodeproj); the parent only one level, so a project
     # bundle directly in it means CWD is inside that project, while a project
     # inside a sibling directory (~/dev/OtherApp/OtherApp.xcodeproj) is
-    # someone else's and must not be adopted.
+    # someone else's and must not be adopted. Nor is one above the top of the
+    # git repository: that folder holds other checkouts. (.git is a file in a
+    # worktree.)
     local dir depth ws proj
     for dir in "$SEARCH_DIR" "$(dirname "$SEARCH_DIR")"; do
-        if [[ "$dir" == "$SEARCH_DIR" ]]; then depth=2; else depth=1; fi
+        if [[ "$dir" == "$SEARCH_DIR" ]]; then
+            depth=2
+        else
+            depth=1
+            if [[ -e "$SEARCH_DIR/.git" ]]; then break; fi
+        fi
         # Exclude the auto-generated workspace nested inside a *.xcodeproj
         # bundle, otherwise PROJECT_NAME resolves to "project" on bare projects.
         ws=$(find "$dir" -maxdepth "$depth" -name "*.xcworkspace" ! -path "*/Pods/*" ! -path "*/.git/*" ! -path "*.xcodeproj/*" 2>/dev/null | head -1)
@@ -102,6 +131,15 @@ find_project() {
 }
 
 PROJECT=$(find_project 2>/dev/null || true)
+PROJECT_DIR=$(dirname "$PROJECT")
+
+# Xcode also opens a package by its folder, and names its index after that.
+IS_PACKAGE=no
+if [[ -z "$PROJECT" && -f "$SEARCH_DIR/Package.swift" ]]; then
+    IS_PACKAGE=yes
+    PROJECT="$SEARCH_DIR"
+    PROJECT_DIR="$SEARCH_DIR"
+fi
 
 if [[ -z "$PROJECT" ]]; then
     # No Xcode project — nothing to check.
@@ -114,7 +152,7 @@ PROJECT_NAME=$(basename "$PROJECT" | sed 's/\.[^.]*$//')
 # parent, CWD is a subdirectory and the whole project root is in scope.
 case "$PROJECT" in
     "$SEARCH_DIR"/*) SCAN_ROOT="$SEARCH_DIR" ;;
-    *)        SCAN_ROOT=$(dirname "$PROJECT") ;;
+    *)        SCAN_ROOT="$PROJECT_DIR" ;;
 esac
 
 # ── Locate the DerivedData folder ────────────────────────────────────────────
@@ -130,7 +168,7 @@ if [[ -n "$CUSTOM_PATH" ]]; then
         CUSTOM_BASE="$CUSTOM_PATH"
     else
         # Relative custom locations resolve against the project's directory.
-        CUSTOM_BASE="$(dirname "$PROJECT")/$CUSTOM_PATH"
+        CUSTOM_BASE="$PROJECT_DIR/$CUSTOM_PATH"
     fi
 fi
 
@@ -178,11 +216,14 @@ if [[ -z "$DATA_STORE" ]]; then
 fi
 
 if [[ -z "$DATA_STORE" || ! -d "$DATA_STORE/Index.noindex/DataStore" ]]; then
-    emit "[xcsym] No Xcode index found for ${PROJECT_NAME}." \
-         "The xcsym MCP tools, which answer where a Swift or Objective-C symbol is defined and who uses it," \
-         "need one: open the project in Xcode and let it index, or build it."
+    # Most packages are never opened in Xcode: nothing is missing there.
+    if [[ "$IS_PACKAGE" == yes ]]; then exit 0; fi
+    emit "[xcsym] No Xcode index found for ${PROJECT_NAME}, which the xcsym MCP tools need." \
+         "Xcode writes one while the project is open there, and on a build."
     exit 0
 fi
+
+if [[ -n "$MARK" ]]; then mkdir -p "$MARK" 2>/dev/null || true; fi
 
 INDEX_STORE="${DATA_STORE}/Index.noindex/DataStore"
 
@@ -244,19 +285,13 @@ done <<< "$STALE_LIST"
 # `-f` as --file-system and prints filesystem stats instead of the date.
 INDEX_DATE=$(/usr/bin/stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$FRESH_REF" 2>/dev/null || echo "unknown")
 
-# First what the tools are for: a subagent starts with their names and the
-# skill's description, and no word on when to use them. Then only what the comparison shows; the server judges each file itself, and
-# names what re-indexes it. Xcode re-indexes edited files on its own while the
-# project is open, so no build is prescribed. The last sentence is the rule
-# for when a word search is also needed, with the skill to load.
-PURPOSE="[xcsym] Ask the xcsym MCP tools (find_symbol, then find_references with its usr) where a Swift or"
-PURPOSE="$PURPOSE Objective-C symbol is defined and who uses it, before a text search."
-RULE="For reading who uses a symbol, the answer is enough, and it names any file it has no unit for;"
-RULE="$RULE before a rename, a deletion or a signature change, also word-search the name,"
-RULE="$RULE and first load the skill xcsym:swift-symbols."
+# Every session and subagent pays for these words: what the tools are for, and
+# what the comparison shows. The server judges each file itself, and its answers
+# name what re-indexes one.
+PURPOSE="[xcsym] The xcsym MCP tools answer from Xcode's index where a Swift or Objective-C symbol is declared"
+PURPOSE="$PURPOSE (find_symbol) and who uses it (find_references, with its usr)."
 if (( STALE_COUNT == 0 )); then
-    emit "$PURPOSE Index for ${PROJECT_NAME}: no Swift file is newer than its last write (${INDEX_DATE})." \
-         "The tools answer from it and the local packages' own stores. $RULE"
+    emit "$PURPOSE Index for ${PROJECT_NAME}: no Swift file is newer than its last write (${INDEX_DATE})."
 else
     NAMES_JOINED=$(printf "%s, " "${STALE_FILES[@]}" | sed 's/, $//')
     ELLIPSIS=""
@@ -265,10 +300,7 @@ else
     fi
     emit "$PURPOSE ${STALE_COUNT} Swift file(s) newer than the index for ${PROJECT_NAME}" \
          "(last written ${INDEX_DATE}): ${NAMES_JOINED}${ELLIPSIS}." \
-         "The tools' answers may show those files' old lines until they are" \
-         "re-indexed: by Xcode on its own while the project is open, or on a build in Xcode or with" \
-         "xcodebuild; a file only in a local package's own index, by \`swift build --build-tests\`" \
-         "in the package or a language server started after the change. $RULE"
+         "An answer names each such file, and what re-indexes it."
 fi
 
 exit 0

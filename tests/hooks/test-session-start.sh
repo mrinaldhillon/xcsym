@@ -189,13 +189,15 @@ case "$output" in
     *) fail "case6: expected ', ...' ellipsis when >5 files are stale, got: '$output'" ;;
 esac
 ok 'stale index reports count and truncates the file list with ellipsis'
-# The files can be a local package's own (its tests): Xcode does not
-# re-index those, so the note also names what does (2.2.6).
+# Every session and subagent pays for this text. What re-indexes a file stands in
+# each answer that names the file.
 case "$output" in
-    *'`swift build --build-tests`'*"language server started after the change"*) ;;
-    *) fail "case6: expected the note to name what re-indexes a package's own files, got: '$output'" ;;
+    *'swift build'*|*xcodebuild*) fail "case6: the note repeats what the answers say, got: '$output'" ;;
+    *"An answer names each such file, and what re-indexes it"*) ;;
+    *) fail "case6: expected the note to say that the answers name such files, got: '$output'" ;;
 esac
-ok "stale note names what re-indexes a package's own files"
+(( $(wc -w <<< "$output") <= 70 )) || fail "case6: the note is $(wc -w <<< "$output") words long"
+ok 'stale note leaves what re-indexes a file to the answers'
 
 # ── Case 7: vendored dependency trees must be pruned ─────────────────────────
 # SPM checkouts under .build (and Pods/node_modules) are not the user's code and
@@ -369,17 +371,29 @@ case "$output" in
 esac
 ok "a DerivedData folder owned by another checkout is never used"
 
-# ── Case 15: no session state file ───────────────────────────────────────────
-# Staleness is decided per file by the server from the index's unit dates; the
-# session edit list and its state file are gone (#10). The hook must not write
-# one.
+# ── Case 15: the mark for the search hook ────────────────────────────────────
+# hooks/pre-grep.sh speaks once for each session and subagent, where there is an
+# index. This hook knows both, and leaves an empty folder named after the
+# session, or the session and the subagent. It writes nothing else.
 t15="$root/tmp15"; mkdir -p "$t15"
-output=$(TMPDIR="$t15" CLAUDE_PROJECT_DIR="$p5" HOME="$home5" PATH="$SHIM:$PATH" bash "$HOOK" 2>&1 </dev/null)
-status=$?
-[[ "$status" -eq 0 ]] || fail "case15: expected exit 0, got $status"
-leftover=$(find "$t15" -name 'xcsym-edited-*' | head -1)
-[[ -z "$leftover" ]] || fail "case15: the hook wrote a session state file: $leftover"
-ok 'the hook writes no session state file'
+start15() { # <project> <home> <JSON> [--subagent]
+    output=$(printf '%s' "$3" | TMPDIR="$t15" CLAUDE_PROJECT_DIR="$1" HOME="$2" PATH="$SHIM:$PATH" bash "$HOOK" ${4:+"$4"} 2>&1)
+    status=$?
+    [[ "$status" -eq 0 ]] || fail "case15: expected exit 0, got $status"
+    marks=$(cd "$t15" && find . -mindepth 2 | sort | tr '\n' ' ')
+}
+start15 "$p5" "$home5" '{"session_id":"s-1","source":"startup"}'
+[[ "$marks" == "./xcsym-reminders/s-1 " ]] || fail "case15: expected a mark for the session, got: '$marks'"
+start15 "$p5" "$home5" '{"session_id":"s-1","agent_id":"a1"}' --subagent
+[[ "$marks" == "./xcsym-reminders/s-1 ./xcsym-reminders/s-1.a1 " ]] || fail "case15: expected a mark for the subagent, got: '$marks'"
+start15 "$p1" "$root/home" '{"session_id":"s-1","source":"compact"}'
+[[ "$marks" == "./xcsym-reminders/s-1.a1 " ]] || fail "case15: expected no mark without an index, got: '$marks'"
+start15 "$p5" "$home5" '{"session_id":"../../s-2"}'
+[[ "$marks" == "./xcsym-reminders/s-1.a1 " && ! -e "$root/s-2" ]] || fail "case15: used an id that is a path: '$marks'"
+rm -rf "$t15"; mkdir -p "$t15"
+start15 "$p5" "$home5" ''
+[[ -z "$marks" ]] || fail "case15: expected no mark without a session, got: '$marks'"
+ok 'the hook marks each session and subagent that has an index, and nothing else'
 
 # ── Case 14: the note's wording ──────────────────────────────────────────────
 # No branch may name tools "xcsym_*" (no tool has that prefix), call the index
@@ -397,41 +411,27 @@ for c in 1 5 6; do
     esac
 done
 case "$output" in
-    *"xcsym MCP tools"*) ;;
-    *) fail "case14: expected the stale note to name the xcsym MCP tools, got: '$output'" ;;
-esac
-run_hook "$p5" "$home5"
-case "$output" in
-    *"before a rename, a deletion or a signature change, also word-search the name"*) ;;
-    *) fail "case14: expected the rule for when a word search is also needed, got: '$output'" ;;
-esac
-case "$output" in
     *"local package's tests"*) fail "case14: still says a local package's tests are not indexed: '$output'" ;;
 esac
-ok 'no note says "xcsym_*", "Index is current" or "Build in Xcode"; the note states the rule'
+ok 'no note says "xcsym_*", "Index is current" or "Build in Xcode"'
 
 # ── Case 16: the note says first what the tools are for ───────────────────────
-# Without an index the tools have no answer, so that note does not send anyone
-# to them.
+# Without an index the tools have no answer, so that note sends nobody to them.
 for c in 5 6; do
     case "$c" in
         5) run_hook "$p5" "$home5" ;;
         6) run_hook "$p6" "$home6" ;;
     esac
     case "$output" in
-        "[xcsym] Ask the xcsym MCP tools "*"where a Swift or Objective-C symbol is defined and who uses it"*) ;;
+        "[xcsym] The xcsym MCP tools answer from Xcode's index where a Swift or Objective-C symbol is declared (find_symbol) and who uses it (find_references, with its usr). "*) ;;
         *) fail "case16: the note from case $c does not start with what the tools are for: '$output'" ;;
-    esac
-    case "$output" in
-        *"load the skill xcsym:swift-symbols"*) ;;
-        *) fail "case16: the note from case $c does not name the skill: '$output'" ;;
     esac
 done
 run_hook "$p1"
 case "$output" in
-    *"Ask the xcsym MCP tools"*) fail "case16: sends the reader to tools that have no index: '$output'" ;;
-    *"where a Swift or Objective-C symbol is defined and who uses it"*) ;;
-    *) fail "case16: the no-index note does not say what the tools are for: '$output'" ;;
+    *find_symbol*) fail "case16: sends the reader to tools that have no index: '$output'" ;;
+    *"No Xcode index found for Foo"*"the xcsym MCP tools"*) ;;
+    *) fail "case16: the no-index note does not say which tools need one: '$output'" ;;
 esac
 ok 'the note says first what the tools are for'
 
@@ -512,6 +512,43 @@ expect18 "$repo18/ios" 2000-01-01 "agent in the session's folder"
 expect18 "$repo18/ios/Sources/Deep" 2000-01-01 "agent deep in the session's checkout"
 expect18 "$root" 2000-01-01 "agent outside the repository"
 ok "a subagent in a git worktree is told about that worktree's index"
+
+# ── Case 20: nothing above the repository is the project ──────────────────────
+# A workspace beside the repository, in the folder that holds all checkouts, is
+# not the project of a session at the repository's top.
+home20="$root/home20"
+mkdir -p "$root/case20/Other.xcworkspace" "$root/case20/tool/.git" "$root/case20/tool/Sources" \
+         "$home20/Library/Developer/Xcode/DerivedData/Other-abc/Index.noindex/DataStore"
+run_hook "$root/case20/tool" "$home20"
+[[ "$status" -eq 0 && -z "$output" ]] || fail "case20: took the workspace above the repository: '$output'"
+ok "a workspace above the repository's top folder is not the project"
+
+# ── Case 21: a package that Xcode opened by its folder ────────────────────────
+# Xcode names the DerivedData folder after the package's folder and records that
+# folder. A package it never opened has no index, and gets no note: that is the
+# ordinary state of a package.
+home21="$root/home21"
+p21="$(cd -P "$root" && pwd -P)/case21/MyKit"
+dd21="$home21/Library/Developer/Xcode/DerivedData/MyKit-abc"
+mkdir -p "$p21/Sources"
+: > "$p21/Package.swift"
+run_hook "$p21" "$home21"
+[[ "$status" -eq 0 && -z "$output" ]] || fail "case21: expected silence for a package without an index, got: '$output'"
+mkdir -p "$dd21/Index.noindex/DataStore"
+write_owner "$dd21" "$p21"
+run_hook "$p21" "$home21"
+case "$output" in
+    *"Index for MyKit: no Swift file is newer"*) ;;
+    *) fail "case21: expected the note for the package's index, got: '$output'" ;;
+esac
+: > "$p21/Sources/New.swift"
+touch -t 200001010000 "$dd21/Index.noindex/DataStore"
+run_hook "$p21" "$home21"
+case "$output" in
+    *"2 Swift file(s) newer than the index for MyKit"*) ;;
+    *) fail "case21: expected the package's own files counted, got: '$output'" ;;
+esac
+ok 'a package opened in Xcode gets the note, one never opened does not'
 
 # ── Case 19: the plugin registers both starts ─────────────────────────────────
 HOOKS_JSON="${SCRIPT_DIR}/../../hooks/hooks.json"

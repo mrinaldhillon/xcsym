@@ -10,6 +10,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- The server gives Claude Code instructions: what the tools answer, which to call
+  first, and when a word search is needed too. A session has them at its start,
+  before any tool's description.
+
+### Changed
+- What the plugin puts in front of Claude is shorter: the descriptions of the
+  tools by a third, the skill and the two commands by more. `/xcsym:setup` runs
+  `xcsym-doctor` for its checks.
+- `find_references` says once, in its header, what an `implicit` row is, no longer
+  at each row.
+- The first answer of a session comes sooner: 44 ms instead of 89 on a project
+  of 47 Swift files whose index was opened before. The server looks for Xcode's
+  index library once, no longer for each store it opens.
+- The reminder before a text search comes once for each session and each
+  subagent, and again after a compaction, no longer at every search.
+- The text at the start of a session and of each subagent is half as long. What
+  re-indexes a changed file stands in the answers that name the file.
+
+### Fixed
+- For a changed file in a local package, an answer says that a language server or
+  `swift build --build-tests` updates the index. It named only a language server
+  started after the change, though a running one does it too.
+- The reminder no longer shows where the project has no Xcode index, so that no
+  tool could answer, nor for a `git grep` in a past commit.
+- The text at the start no longer describes a workspace that lies above the git
+  repository, beside other checkouts. `xcsym-doctor` does not pick it either.
+- The text at the start now also comes in a Swift package that was opened in
+  Xcode by its folder.
+- The reminder names what the search looks for: `deleteUser` and `removeUser`
+  for `(delete|remove)User`, no longer `User`; every pattern of several `-e`;
+  `fetchUser(id:`, `-> UnitReader` and `func (load|save)`, which got none. An
+  English phrase such as `let the user` gets none.
+
 ## [1.2.0] - 2026-12-30
 
 ### Added
