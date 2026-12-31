@@ -589,8 +589,8 @@ extension Dispatcher {
         guard let places = resp.unindexedUses, !places.isEmpty else { return nil }
         let shown = places.prefix(20).joined(separator: ", ") + (places.count > 20 ? ", …" : "")
         return "The source has '\(RenamePlanner.baseName(of: name))' where the index has no symbol at " +
-            "\(places.count) more place\(places.count == 1 ? "" : "s"): \(shown). Read them: the compiler leaves out " +
-            "some uses, and code under an #if it did not compile."
+            "\(places.count) more place\(places.count == 1 ? "" : "s"): \(shown). Read them: the index lacks some " +
+            "uses, such as code under an #if that was not compiled."
     }
 }
 

@@ -521,6 +521,11 @@ extension IndexQuerier {
         return modified > written ? .stale : .current
     }
 
+    /// When the index last read the source file `path`.
+    func lastRead(_ path: String) -> Date? {
+        newestUnitWrite[real(path)]
+    }
+
     /// The newest write of a unit that includes the header `path`, which has
     /// no unit of its own.
     private func newestIncludingUnitWrite(_ path: String) -> Date? {

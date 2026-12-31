@@ -558,6 +558,7 @@ p22="$root/case22/Outer"
 ds22="$home22/Library/Developer/Xcode/DerivedData/Outer-abc/Index.noindex/DataStore"
 tree22="$p22/.claude/worktrees/one"
 mkdir -p "$p22/Outer.xcodeproj/project.xcworkspace" "$p22/.git" "$ds22" "$tree22/Sources" "$p22/clone/.git" "$p22/Vendored"
+: > "$p22/clone/.git/HEAD"
 printf 'gitdir: %s/.git/worktrees/one\n' "$p22" > "$tree22/.git"
 printf 'gitdir: ../.git/modules/Vendored\n' > "$p22/Vendored/.git"
 : > "$p22/Mine.swift"; : > "$p22/Vendored/Part.swift"
@@ -577,6 +578,27 @@ case "$doctor" in
     *) fail "case22: expected the doctor to count the same two files, got: '$doctor'" ;;
 esac
 ok 'a clone or a worktree inside the project is not counted, a submodule is, also by the doctor'
+
+# ── Case 23: a folder in no repository that holds the project's repositories ──
+# There a folder with a .git of its own is a part of the project, not another
+# checkout of it.
+home23="$root/home23"
+p23="$root/case23/Outer"
+ds23="$home23/Library/Developer/Xcode/DerivedData/Outer-abc/Index.noindex/DataStore"
+mkdir -p "$p23/Outer.xcworkspace" "$p23/Kit/.git" "$ds23"
+: > "$p23/Kit/.git/HEAD"; : > "$p23/Kit/Part.swift"
+touch -t 200001010000 "$ds23"
+run_hook "$p23" "$home23"
+case "$output" in
+    *"1 Swift file(s) newer than the index for Outer"*"Part.swift"*) ;;
+    *) fail "case23: expected the file of the repository inside counted, got: '$output'" ;;
+esac
+doctor=$(HOME="$home23" PATH="$SHIM:$PATH" bash "${SCRIPT_DIR}/../../bin/xcsym-doctor" --project "$p23/Outer.xcworkspace" 2>&1)
+case "$doctor" in
+    *"1 Swift file(s) newer than the index."*) ;;
+    *) fail "case23: expected the doctor to count the same file, got: '$doctor'" ;;
+esac
+ok 'in a folder that is in no repository, the files of repositories inside it are counted'
 
 # ── Case 19: the plugin registers both starts ─────────────────────────────────
 HOOKS_JSON="${SCRIPT_DIR}/../../hooks/hooks.json"

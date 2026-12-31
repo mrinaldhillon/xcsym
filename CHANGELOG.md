@@ -17,6 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   warnings about that server, `SOURCEKIT_LSP_PATH` and the doctor's check. A green
   place is one where the index has the use and the old name was read in the source.
 
+### Fixed
+- `find_references` and `plan_rename` name a use that the index read too early to
+  know: a call written before its function was declared, and the first use in a
+  file that changed since. Neither was mentioned.
+- A project in a folder that is in no git repository: links to folders are not
+  followed. Two links that led up again kept the server from ever answering.
+- A project in a folder that the git repository around it ignores gets the notes on
+  files outside the index.
+- The text at the start and `xcsym-doctor` count the files of the repositories
+  inside a project folder that is in no repository itself.
+
 ## [1.3.1] - 2026-12-30
 
 ### Fixed

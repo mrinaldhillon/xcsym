@@ -1,5 +1,6 @@
 import Foundation
 import IndexStoreDB
+import Synchronization
 
 /// Uses of a symbol that its plan misses because the index does: the compiler
 /// leaves some out (a typed error in a function type), and holds none under an
@@ -8,9 +9,11 @@ import IndexStoreDB
 /// a symbol of that name.
 ///
 /// In code the index has read it holds every use of a function, a variable or a
-/// member, and any other such word is a label or a local name. In a file of no
-/// target, and in an `#if` branch the index has no symbol in, each word that can
-/// be a use counts, told from labels, parameters and local names by the syntax.
+/// member, and any other such word is a label or a local name. In code it has not
+/// read, each word that can be a use counts, told from labels, parameters and
+/// local names by the syntax: a file of no target, an `#if` branch the index has no
+/// symbol in, a file read before the index knew the symbol, and one that changed
+/// since and has no use in the index.
 enum UnindexedUses {
     private static let types: Set<IndexSymbolKind> = [.class, .struct, .enum, .protocol, .typealias]
     private static let values: Set<IndexSymbolKind> = [
@@ -34,33 +37,59 @@ enum UnindexedUses {
         guard isType || values.contains(symbol.symbol.kind) else { return [] }
         let owner = querier.parent(of: symbol)?.name
         let name = RenamePlanner.baseName(of: fullName)
-        // Reading all the index has of a file is the slow part: most files are
-        // told apart before it.
         var own: [String: Set<String>] = [:]
         for (path, rows) in Dictionary(grouping: querier.occurrences(ofUSR: usr, roles: .all), by: \.location.path) {
             own[IndexQuerier.canonical(path), default: []]
                 .formUnion(rows.map { "\($0.location.line):\($0.location.utf8Column)" })
         }
-        return Coverage.files(querier.sources(under: root), mentioning: name).flatMap { path -> [Place] in
-            let isUnread = querier.fileState(path) == .noUnit
-            guard isType || isUnread || sources.hasConditions(path: path) else { return [] }
-            let mentions = sources.mentions(name, path: path)
+        // A file read later than one that has the symbol was read with the symbol
+        // known, and so was every file if the declaring one has not changed.
+        let knownSince = own.keys.compactMap(querier.lastRead).min()
+        let changed = UnitTable.fileModified(symbol.location.path)
+        let files = Coverage.files(querier.sources(under: root), mentioning: name).compactMap { path -> (path: String, isUnread: Bool)? in
+            let isUnread = switch querier.fileState(path) {
+            case .noUnit: true
+            case .stale: own[IndexQuerier.canonical(path)] == nil
+            case .current: querier.lastRead(path).map { read in
+                    [knownSince, changed].allSatisfy { $0.map { read < $0 } ?? false }
+                } ?? false
+            case .missing: false
+            }
+            guard isType || isUnread || sources.hasConditions(path: path) else { return nil }
             let ownHere = own[IndexQuerier.canonical(path)] ?? []
-            guard mentions.contains(where: { !ownHere.contains($0) }) else { return [] }
-            let rows = querier.occurrences(inFile: path)
+            return sources.mentions(name, path: path).allSatisfy(ownHere.contains) ? nil : (path, isUnread)
+        }
+        return zip(files, words(name, in: files.map(\.path))).flatMap { file, words -> [Place] in
+            let ownHere = own[IndexQuerier.canonical(file.path)] ?? []
+            let possible = words.filter { word in
+                guard !ownHere.contains("\(word.line):\(word.column)") else { return false }
+                return isType ? !word.isLocalType : (file.isUnread || word.branch != nil) && canBeUse(word, owner: owner)
+            }
+            // Reading all the index has of a file is the slow part: most files
+            // are told apart before it.
+            guard !possible.isEmpty else { return [] }
+            let rows = querier.occurrences(inFile: file.path)
             let known = querier.places(of: name, among: rows, sources: sources)
-            guard mentions.contains(where: { !known.contains($0) }) else { return [] }
-            let readLines = isType || isUnread ? [] : Set(rows.map(\.location.line))
-            return sources.words(name, path: path).filter { word in
+            let readLines = Set(rows.map(\.location.line))
+            return possible.filter { word in
                 guard !known.contains("\(word.line):\(word.column)") else { return false }
-                if isType { return !word.isLocalType }
-                let isInUnreadBranch = word.branch.map { branch in !readLines.contains { branch.contains($0) } } ?? false
-                return (isUnread || isInUnreadBranch) && canBeUse(word, owner: owner)
+                return isType || file.isUnread || word.branch.map { branch in !readLines.contains { branch.contains($0) } } ?? false
             }.map { word in
-                let length = sources.writtenLength(of: name, path: path, line: word.line, column: word.column)
-                return Place(path: path, line: word.line, column: word.column, endColumn: word.column + length)
+                let length = sources.writtenLength(of: name, path: file.path, line: word.line, column: word.column)
+                return Place(path: file.path, line: word.line, column: word.column, endColumn: word.column + length)
             }
         }
+    }
+
+    /// The places of the word `name` in the code of each file, the files read
+    /// side by side: a common name is in hundreds of them.
+    private static func words(_ name: String, in paths: [String]) -> [[SourceLines.Word]] {
+        let found = Mutex([Int: [SourceLines.Word]]())
+        DispatchQueue.concurrentPerform(iterations: paths.count) { index in
+            let words = SourceLines().words(name, path: paths[index])
+            found.withLock { $0[index] = words }
+        }
+        return found.withLock { found in paths.indices.map { found[$0] ?? [] } }
     }
 
     private static func canBeUse(_ word: SourceLines.Word, owner: String?) -> Bool {

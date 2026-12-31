@@ -62,6 +62,11 @@ client tells it has changed. Until then, the
 index holds a file's older lines. `xcsym` never builds; it says which
 files are behind, and what re-indexes each.
 
+A file can also be current and lack a use: it was read before the symbol it
+uses was declared. `find_references` and `plan_rename` therefore read the source
+of the files that the index read before it knew the symbol, and name the places
+where it has no symbol of that name.
+
 **Per file, from the index's own dates.** A file is *stale* when it changed
 after the newest unit that answers for it. That holds whoever changed the
 file (Claude, you, a `git checkout`), and clears as soon as Xcode writes a
@@ -168,7 +173,8 @@ into DerivedData.
 - `plan_rename` adds the `uses_outside_index` warning.
 
 The project's files come from `git ls-files` (tracked and unignored), or a
-walk that skips hidden and vendored trees outside a git checkout.
+walk that skips hidden and vendored trees and follows no links to folders:
+outside a git checkout, and in a folder that the checkout around it ignores.
 
 **A local package's own stores are read too.** A package keeps index stores
 of its own under `.build`: sourcekit-lsp's background index

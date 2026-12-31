@@ -312,14 +312,20 @@ section "Freshness"
 # Mirrors hooks/session-start.sh#own_files.
 # own_files <root>: the files listed on standard input, without those of another
 # checkout inside <root>, such as a worktree in .claude/worktrees. The list also
-# holds every .git that find came by: a folder in a clone, a file in a worktree
-# or a submodule. A submodule's files are the project's, as in ProjectFiles.swift.
+# holds what marks a checkout: the HEAD in a clone's .git folder, or the .git file
+# of a worktree or a submodule. A submodule's files are the project's, as in
+# ProjectFiles.swift; so are all files where <root> is in no repository.
 own_files() {
-    ROOT="$1" /usr/bin/awk '
-        /\/\.git$/ {
-            if ($0 == ENVIRON["ROOT"] "/.git") next
-            if ((getline first < $0) > 0 && first ~ /\/modules\// && first !~ /\/worktrees\//) next
-            other[substr($0, 1, length($0) - 5)] = 1
+    local top
+    top=$(cd -P "$1" && pwd -P)
+    while [[ -n "$top" && ! -e "$top/.git" ]]; do top="${top%/*}"; done
+    ROOT="$1" TOP="$top" /usr/bin/awk '
+        /\/\.git(\/HEAD)?$/ {
+            mark = $0
+            sub(/\/\.git(\/HEAD)?$/, "")
+            if ($0 == ENVIRON["ROOT"] || ENVIRON["TOP"] == "") next
+            if (mark !~ /HEAD$/ && (getline first < mark) > 0 && first ~ /\/modules\// && first !~ /\/worktrees\//) next
+            other[$0] = 1
             next
         }
         { file[++count] = $0 }
@@ -338,7 +344,7 @@ project_dir=$(dirname "$PROJECT")
 # and vendored trees are pruned, since an Xcode build would not refresh them.
 # A non-zero find exit (vanished or denied path) fails loudly rather than
 # reporting a partial count as fresh.
-if ! stale_list=$(find "$project_dir" -name .git -prune -print -o \
+if ! stale_list=$(find "$project_dir" \( -path "*/.git/HEAD" -o -name .git -type f \) -print -o -path "*/.git/*" -prune -o \
         \( -name .build -o -name Pods -o -name node_modules \
            -o -name DerivedData \) -prune -o \
         -type f -name "*.swift" -newer "$fresh_ref" -print 2>/dev/null); then

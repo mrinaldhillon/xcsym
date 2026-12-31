@@ -23,7 +23,7 @@ struct ProjectFiles {
     /// The tracked files, those of submodules included, and the unignored new
     /// ones; git lists the two in separate calls, run side by side. Another
     /// clone or worktree nested under `root` is not the project's. Nil outside
-    /// a checkout.
+    /// a checkout, and in a folder that the checkout around it ignores.
     private static func gitFiles(under root: String) -> [String]? {
         let list = ["-C", root, "ls-files", "-z"]
         guard let tracked = RunningCommand(git, args: list + ["--cached", "--recurse-submodules", "--", "*.swift"]),
@@ -31,6 +31,10 @@ struct ProjectFiles {
         else { return nil }
         let (trackedFiles, newFiles) = (tracked.output(), new.output())
         guard let trackedFiles, let newFiles else { return nil }
+        if trackedFiles.isEmpty, newFiles.isEmpty,
+           RunningCommand(git, args: ["-C", root, "check-ignore", "-q", "."])?.output() != nil {
+            return nil
+        }
         return Set((trackedFiles + newFiles).split(separator: "\0")).map { root + "/" + $0 }
     }
 
@@ -44,6 +48,8 @@ struct ProjectFiles {
     /// Folder names never searched: vendored or generated trees.
     private static let pruned: Set<String> = [".git", ".build", "Pods", "node_modules", "DerivedData", "Carthage"]
 
+    /// Links to folders are not followed, as git does not: one that leads up
+    /// again has no end.
     private static func walk(_ root: String) -> [String] {
         var found: [String] = []
         var pending = [root]
@@ -54,6 +60,7 @@ struct ProjectFiles {
                 var isDirectory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { continue }
                 if isDirectory.boolValue {
+                    guard (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) == nil else { continue }
                     pending.append(path)
                 } else if entry.hasSuffix(".swift") {
                     found.append(path)

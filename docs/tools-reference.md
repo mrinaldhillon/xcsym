@@ -376,7 +376,9 @@ was classified. Known codes:
 - `not_in_index` — found by reading the project's Swift sources, at a place
   where the index has no symbol of that name (`source` is `text`): the compiler
   leaves some uses out, such as a typed error in a function type, and holds none
-  under an `#if` that was not compiled or in a file of no target. For a type,
+  under an `#if` that was not compiled or in a file of no target. It can also lack
+  one in a file it read before it knew the symbol, or in a file that changed since
+  and had no use before. For a type,
   every such word in code; for a member, only one after a dot in code the index
   has not read. It can be another symbol of the same name.
 - `generated_source` — a use in a file the build generates. Red: an edit there
