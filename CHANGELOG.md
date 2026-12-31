@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   place is one where the index has the use and the old name was read in the source.
 
 ### Fixed
+- After a build that re-indexed several files, a running server took in only the
+  first of them: new names and uses in the others were missing, with no warning,
+  until the server started again. A fault in the index library, now gone around.
 - `find_references` and `plan_rename` name a use that the index read too early to
   know: a call written before its function was declared, and the first use in a
   file that changed since. Neither was mentioned.

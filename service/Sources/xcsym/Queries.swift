@@ -631,8 +631,8 @@ final class IndexStoreSource {
         }
     }
 
-    /// Register `outputs` as the units that answer: add the new ones, drop the
-    /// ones no longer chosen, re-import the ones rewritten since.
+    /// Register `outputs` as the units that answer: drop the ones no longer
+    /// chosen, import the ones that are new or were rewritten since.
     func register(_ outputs: [String]) {
         let written = Dictionary(table.units.map { ($0.outputFile, $0.modified) }, uniquingKeysWith: { max($0, $1) })
         var selected: [String: Date] = [:]
@@ -640,19 +640,15 @@ final class IndexStoreSource {
             selected[output] = written[output]
         }
         let dropped = registered.keys.filter { selected[$0] == nil }
-        let added = selected.keys.filter { registered[$0] == nil }
-        let rewritten = selected.keys.filter { output in
-            guard let before = registered[output] else { return false }
-            return selected[output] != before
-        }
+        let new = selected.keys.filter { registered[$0] != selected[$0] }
         if !dropped.isEmpty {
             db.removeUnitOutFilePaths(dropped, waitForProcessing: true)
         }
-        if !added.isEmpty {
-            db.addUnitOutFilePaths(added, waitForProcessing: true)
-        }
-        if !rewritten.isEmpty {
-            db.processUnitsForOutputPathsAndWait(rewritten)
+        // Rewritten ones too: `processUnitsForOutputPathsAndWait`, meant for them,
+        // takes in only the first of several (indexstore-db 4ee7a49 does not clear
+        // the buffer it makes each unit's name in).
+        if !new.isEmpty {
+            db.addUnitOutFilePaths(new, waitForProcessing: true)
         }
         registered = selected
     }

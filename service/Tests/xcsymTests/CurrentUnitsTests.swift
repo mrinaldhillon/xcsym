@@ -84,6 +84,32 @@ struct CurrentUnitsTests {
         #expect(Self.refLines(second, in: "UserService.swift") == [Self.fetchUserLine + Self.shift])
     }
 
+    @Test("several files rebuilt between two queries are all seen, not the first alone")
+    func everyRebuiltFileIsSeen() async throws {
+        let package = try FixtureBuilder.copyCanaryPackage()
+        defer { try? FileManager.default.removeItem(at: package) }
+        let sources = package.appendingPathComponent("Sources/CanaryApp")
+        let scratch = FixtureBuilder.temporaryRoot.appendingPathComponent("xcsym-several-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let built = try FixtureBuilder.buildSPMIndex(packagePath: package, sourceDir: sources, reuseScratch: scratch)
+        let processor = RequestProcessor()
+        let rows = {
+            let answer = await processor.handle(Request(op: "findRefs", indexStorePath: built.storePath, symbolName: "UserService"))
+            return Set((answer.occurrences ?? []).map { "\(($0.path as NSString).lastPathComponent):\($0.line)" })
+        }
+        let before = await rows()
+        let files = Set(before.compactMap { $0.split(separator: ":").first.map(String.init) })
+        #expect(files.count > 1, "guard: the name is used in more than one file")
+
+        for file in files { try Self.prepend(lines: Self.shift, to: sources.appendingPathComponent(file)) }
+        _ = try FixtureBuilder.buildSPMIndex(packagePath: package, sourceDir: sources, reuseScratch: scratch)
+        let moved = before.compactMap { row -> String? in
+            let parts = row.split(separator: ":")
+            return Int(parts[1]).map { "\(parts[0]):\($0 + Self.shift)" }
+        }
+        #expect(await rows() == Set(moved))
+    }
+
     @Test("a file that no longer exists does not answer")
     func deletedFileDoesNotAnswer() async throws {
         // The issue's case: a reference in a file that was moved away. Delete a
