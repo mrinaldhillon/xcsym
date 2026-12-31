@@ -5,8 +5,7 @@ import Testing
 
 /// plan_rename's tiers say which ranges can be applied as they stand (#10).
 /// A range is green only when the old name stands at that line and column of
-/// the file as it is now, and a plan that sourcekit-lsp did not check says so
-/// in its text, not only in its warning list.
+/// the file as it is now.
 @Suite("plan_rename hardening", .serialized)
 struct PlanRenameHardeningTests {
     /// Ranges of the plan in `result`, as JSON objects.
@@ -15,13 +14,6 @@ struct PlanRenameHardeningTests {
         let end = try #require(text.range(of: "\n```", range: start.upperBound ..< text.endIndex))
         let json = try JSONSerialization.jsonObject(with: Data(text[start.upperBound ..< end.lowerBound].utf8))
         return try #require((json as? [String: Any])?["ranges"] as? [[String: Any]])
-    }
-
-    /// A processor whose sourcekit-lsp cannot start, so reconciliation never runs.
-    static func processorWithoutLSP() async -> RequestProcessor {
-        let processor = RequestProcessor()
-        await processor.setLspBinaryOverrideForTesting(URL(fileURLWithPath: "/nonexistent/sourcekit-lsp"))
-        return processor
     }
 
     static func plan(_ store: String, _ processor: RequestProcessor) async throws -> String {
@@ -45,7 +37,7 @@ struct PlanRenameHardeningTests {
         let source = try String(contentsOf: file, encoding: .utf8)
         try ("// one\n// two\n// three\n" + source).write(to: file, atomically: true, encoding: .utf8)
 
-        let text = try await Self.plan(built.storePath, Self.processorWithoutLSP())
+        let text = try await Self.plan(built.storePath, RequestProcessor())
         let shifted = try Self.ranges(text).filter { ($0["path"] as? String)?.hasSuffix("/UserService.swift") == true }
         #expect(!shifted.isEmpty)
         for range in shifted {
@@ -54,17 +46,17 @@ struct PlanRenameHardeningTests {
         }
     }
 
-    @Test("a plan sourcekit-lsp did not check says so in its text")
-    func unreconciledPlanSaysSo() async throws {
+    @Test("a plan with nothing to warn of has green ranges and no note")
+    func plainPlan() async throws {
         let package = try FixtureBuilder.copyCanaryPackage()
         defer { try? FileManager.default.removeItem(at: package) }
         let sources = package.appendingPathComponent("Sources/CanaryApp")
         let built = try FixtureBuilder.buildSPMIndex(packagePath: package, sourceDir: sources, reuseScratch: nil)
         defer { built.cleanup() }
 
-        let text = try await Self.plan(built.storePath, Self.processorWithoutLSP())
-        #expect(text.contains("Not reconciled with sourcekit-lsp"))
-        let green = try Self.ranges(text).filter { $0["tier"] as? String == "green-indexstore" }
-        #expect(!green.isEmpty, "guard: ranges whose name stands at the range stay green")
+        let text = try await Self.plan(built.storePath, RequestProcessor())
+        #expect(!text.contains("⚠️"))
+        let tiers = try Set(Self.ranges(text).compactMap { $0["tier"] as? String })
+        #expect(tiers == ["green-indexstore"])
     }
 }

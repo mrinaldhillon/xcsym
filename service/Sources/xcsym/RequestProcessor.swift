@@ -1,25 +1,14 @@
 import Foundation
-import LanguageServerProtocol
 
 /// Routes decoded requests to the appropriate query function.
 ///
 /// Keeps an open `IndexQuerier` cached by store path so repeated queries
-/// against the same project don't re-open the database each time. For
-/// `planRename` requests also keeps an LSP subprocess cached per
-/// (realpath-normalized) workspace root so the sourcekit-lsp spawn +
-/// initialize handshake is paid once per session.
+/// against the same project don't re-open the database each time.
 actor RequestProcessor {
     private var querierCache: [String: IndexQuerier] = [:]
-    private var lspClientCache: [String: LSPClient] = [:]
     /// The session's folder, from the launch-time warm-up: named in the error
     /// when a call passes no project, never used in its place.
     private var sessionDirectory: String?
-
-    /// Test hook: when non-nil, `lspClient(for:)` launches this binary
-    /// instead of the auto-discovered sourcekit-lsp. Avoids relying on
-    /// process-global `SOURCEKIT_LSP_PATH` mutation, which would leak
-    /// across Swift Testing suites running in parallel.
-    var lspBinaryOverrideForTesting: URL?
 
     func handle(_ request: Request) async -> Response {
         switch request.op {
@@ -256,28 +245,18 @@ actor RequestProcessor {
         do {
             let querier = try await makeQuerier(request)
             let planner = RenamePlanner(querier: querier, isStale: { querier.fileState($0) == .stale })
-            let indexstorePlan = planner.plan(usr: usr, newName: newName)
-
-            // Refusals and empty plans skip LSP — reconciliation adds
-            // nothing when there's nothing to verify.
-            if indexstorePlan.refusal != nil || indexstorePlan.ranges.isEmpty {
-                return Response(renamePlan: indexstorePlan)
+            let plan = planner.plan(usr: usr, newName: newName)
+            if plan.refusal != nil || plan.ranges.isEmpty {
+                return Response(renamePlan: plan)
             }
-            let staleInPlan = querier.staleFiles(among: indexstorePlan.ranges.map(\.path))
-
-            let reconciled = await reconcileWithLSP(
-                plan: indexstorePlan,
-                usr: usr,
-                request: request,
-                querier: querier
-            )
+            let staleInPlan = querier.staleFiles(among: plan.ranges.map(\.path))
             let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath)
-            let whole = UnindexedUses.adding(to: reconciled, querier: querier, root: root, sources: planner.sources)
+            let whole = UnindexedUses.adding(to: plan, querier: querier, root: root, sources: planner.sources)
             var response = Self.covering(
                 Response(renamePlan: whole), querier: querier, request: request, name: whole.oldName
             )
             if response.uncoveredFiles != nil || response.otherPlatformFiles != nil {
-                response.renamePlan = withWarnings(whole, appending: [.usesOutsideIndex])
+                response.renamePlan = whole.replacingWarnings(whole.warnings + [.usesOutsideIndex])
             }
             response.staleFiles = staleInPlan
             response.staleRebuiltByPackage = staleInPlan.filter(querier.rebuiltByPackageOnly)
@@ -285,174 +264,6 @@ actor RequestProcessor {
         } catch {
             return Response(error: error.localizedDescription)
         }
-    }
-}
-
-// MARK: - LSP reconciliation
-
-extension RequestProcessor {
-    /// Resolves the workspace, lazily spawns sourcekit-lsp if needed,
-    /// and reconciles the indexstore-only plan with the server's
-    /// `textDocument/references` response. Every failure mode adds a
-    /// specific diagnostic warning so callers can remediate rather
-    /// than guess why the plan wasn't LSP-verified. See
-    /// `diagnoseLSPError(_:)` for the full taxonomy.
-    private func reconcileWithLSP(
-        plan: RenamePlan,
-        usr: String,
-        request: Request,
-        querier: IndexQuerier
-    ) async -> RenamePlan {
-        guard let def = querier.findDefinition(usr: usr) else {
-            return plan
-        }
-
-        guard let workspaceRoot = deriveWorkspaceRoot(request: request) else {
-            return withWarnings(
-                RenamePlanner.reconcile(plan, with: [], lspConsulted: false),
-                appending: [.workspaceRootUnresolved]
-            )
-        }
-
-        let client: LSPClient
-        do {
-            client = try await lspClient(for: workspaceRoot)
-        } catch {
-            let (code, stderrLine) = Self.diagnoseLSPError(error, phase: "launch")
-            FileHandle.standardError.write(Data(
-                "xcsym-lsp: skipping reconciliation — \(stderrLine)\n".utf8
-            ))
-            return withWarnings(
-                RenamePlanner.reconcile(plan, with: [], lspConsulted: false),
-                appending: [code]
-            )
-        }
-
-        do {
-            let lspRefs = try await queryReferences(
-                client: client, workspaceRoot: workspaceRoot, def: def
-            )
-            var extras: [RenameWarning] = []
-            // Empty from an Xcode project is the usual "no build settings"
-            // case: say why, not only that nothing was confirmed.
-            let diagnostics = WorkspaceDiagnostics(root: workspaceRoot)
-            if lspRefs.isEmpty, diagnostics.isXcodeProject, !diagnostics.hasBuildServerBridge {
-                extras.append(.sourcekitLspNeedsCompileCommands)
-            }
-            let reconciled = RenamePlanner.reconcile(plan, with: lspRefs, lspConsulted: true)
-            return withWarnings(reconciled, appending: extras)
-        } catch {
-            let (code, stderrLine) = Self.diagnoseLSPError(error, phase: "references")
-            FileHandle.standardError.write(Data(
-                "xcsym-lsp: \(stderrLine)\n".utf8
-            ))
-            return withWarnings(
-                RenamePlanner.reconcile(plan, with: [], lspConsulted: false),
-                appending: [code]
-            )
-        }
-    }
-
-    /// Run `textDocument/references` for the symbol at `def` and map the
-    /// LSP locations into `LSPRefLocation`. Evicts a dead client from the
-    /// cache before rethrowing so the next planRename re-launches.
-    private func queryReferences(
-        client: LSPClient, workspaceRoot: URL, def: OccurrenceResult
-    ) async throws -> [LSPRefLocation] {
-        // IndexStoreDB is 1-indexed UTF-8; LSP is 0-indexed UTF-16.
-        let position = Position(
-            line: def.line - 1,
-            utf16index: SourceLines().utf16Offset(path: def.path, line: def.line, utf8Column: def.column)
-        )
-        let fileURL = URL(fileURLWithPath: def.path)
-        let locations: [Location]
-        do {
-            locations = try await client.references(fileURL: fileURL, position: position)
-        } catch {
-            // A dead child or shut-down client must be dropped from the
-            // cache so the next planRename re-launches instead of getting
-            // the same corpse back. Probe liveness rather than the error
-            // taxonomy: a transient timeout on a healthy client leaves
-            // `isAlive` true and the cache intact.
-            if await !client.isAlive {
-                evictLSPClient(for: workspaceRoot)
-            }
-            throw error
-        }
-
-        return locations.compactMap { loc -> LSPRefLocation? in
-            guard let path = loc.uri.fileURL?.path else { return nil }
-            return LSPRefLocation(
-                path: path,
-                line: loc.range.lowerBound.line,
-                character: loc.range.lowerBound.utf16index,
-                endLine: loc.range.upperBound.line,
-                endCharacter: loc.range.upperBound.utf16index
-            )
-        }
-    }
-
-    /// Maps an error raised by `LSPClient.launch(...)` or
-    /// `LSPClient.references(...)` to:
-    ///   * the warning code appended to the plan (one per failure mode)
-    ///   * the stderr line written alongside the response so callers
-    ///     can correlate the warning to the underlying failure
-    ///
-    /// Exhaustive over `LSPClientError`; unrecognized errors fall
-    /// through to the `sourcekit_lsp_error` catch-all. Adding a new
-    /// `LSPClientError` case without handling it here triggers a
-    /// compiler warning — keep the taxonomy honest.
-    ///
-    /// Internal for unit-test coverage of the taxonomy mapping.
-    static func diagnoseLSPError(_ error: Error, phase: String) -> (code: RenameWarning, stderr: String) {
-        if let lspError = error as? LSPClientError {
-            switch lspError {
-            case .binaryNotFound:
-                return (.sourcekitLspNotFound, "binary not found: \(lspError.localizedDescription)")
-            case .binaryNotExecutable(let path):
-                // Distinct code from `.sourcekitLspNotFound`: the user
-                // has a path set, it just lacks the exec bit. The
-                // remediation is `chmod +x`, not reinstalling.
-                return (.sourcekitLspBinaryNotExecutable, "binary not executable at \(path); run `chmod +x \(path)`")
-            case .initializeTimeout:
-                return (.sourcekitLspLaunchFailed, "initialize timed out during \(phase)")
-            case .referencesTimeout:
-                return (.sourcekitLspTimeout, "references query timed out")
-            case .notRunning:
-                return (.sourcekitLspNotRunning, "client already shut down during \(phase)")
-            case .processTerminated:
-                return (.sourcekitLspProcessTerminated, "child process exited during \(phase)")
-            case .fileReadFailed(let path, let underlying):
-                return (.lspFileReadFailed, "file read failed for \(path) during \(phase): \(underlying)")
-            case .protocolError(let detail):
-                return (.sourcekitLspProtocolError, "protocol error during \(phase): \(detail)")
-            }
-        }
-        return (
-            .sourcekitLspError,
-            "unexpected error during \(phase) (\(type(of: error))): \(error.localizedDescription)"
-        )
-    }
-
-    /// Return a copy of `plan` with `extras` appended to `warnings`,
-    /// preserving order and deduping against existing entries.
-    private func withWarnings(_ plan: RenamePlan, appending extras: [RenameWarning]) -> RenamePlan {
-        guard !extras.isEmpty else { return plan }
-        var merged = plan.warnings
-        for warning in extras where !merged.contains(warning) {
-            merged.append(warning)
-        }
-        return RenamePlan(
-            usr: plan.usr,
-            oldName: plan.oldName,
-            newName: plan.newName,
-            generatedAt: plan.generatedAt,
-            indexFreshness: plan.indexFreshness,
-            ranges: plan.ranges,
-            summary: plan.summary,
-            refusal: plan.refusal,
-            warnings: merged
-        )
     }
 
     // MARK: - Warm-up
@@ -528,133 +339,19 @@ extension RequestProcessor {
         }
     }
 
-    private func lspClient(for workspaceRoot: URL) async throws -> LSPClient {
-        let key = Self.cacheKey(for: workspaceRoot)
-        if let cached = lspClientCache[key] {
-            return cached
-        }
-        let client = try await LSPClient.launch(
-            workspaceRoot: workspaceRoot,
-            binaryOverride: lspBinaryOverrideForTesting
-        )
-        lspClientCache[key] = client
-        return client
-    }
-
-    private func evictLSPClient(for workspaceRoot: URL) {
-        lspClientCache.removeValue(forKey: Self.cacheKey(for: workspaceRoot))
-    }
-
-    private static func cacheKey(for workspaceRoot: URL) -> String {
-        (workspaceRoot.path as NSString).resolvingSymlinksInPath
-    }
-
-    /// Test-only window into the cache. Avoids spelling
-    /// `lspClientCache` across `@testable` — the property can stay
-    /// `private` while the test verifies eviction semantics.
-    func lspClientCacheCount() -> Int {
-        lspClientCache.count
-    }
-
     func querierCacheCount() -> Int {
         querierCache.count
     }
 
-    func setLspBinaryOverrideForTesting(_ binary: URL?) {
-        lspBinaryOverrideForTesting = binary
-    }
-
-    /// Tear down every cached sourcekit-lsp subprocess and close every index
-    /// database. Called on normal EOF and from the SIGINT/SIGTERM handlers in
-    /// main.swift; idempotent.
+    /// Close every index database. Called on normal EOF and from the
+    /// SIGINT/SIGTERM handlers in main.swift; idempotent.
     ///
     /// Dropping the queriers closes their IndexStoreDB databases, and a closed
     /// database is moved to `v13/saved` under its `$TMPDIR/xcsym-db-<key>`
     /// folder. The next server start takes `saved` over and imports only the
     /// units that changed, instead of building the database again from the
     /// whole store.
-    func shutdownAll() async {
-        let clients = Array(lspClientCache.values)
-        lspClientCache.removeAll()
-        for client in clients {
-            await client.shutdown()
-        }
+    func shutdownAll() {
         querierCache.removeAll()
-    }
-
-    /// Pick a sensible workspace root to hand to sourcekit-lsp.
-    ///
-    /// Priority:
-    ///  1. `projectPath` if given: parent of .xcodeproj/.xcworkspace,
-    ///     or the directory itself for SPM packages.
-    ///  2. Otherwise walk up from `indexStorePath` looking for a
-    ///     `Package.swift` or a sibling .xcodeproj/.xcworkspace — a
-    ///     best-effort fallback for callers that pass only the store.
-    private func deriveWorkspaceRoot(request: Request) -> URL? {
-        if let projectPath = request.projectPath, !projectPath.isEmpty {
-            let url = URL(fileURLWithPath: projectPath)
-            let ext = url.pathExtension
-            if ext == "xcodeproj" || ext == "xcworkspace" {
-                return url.deletingLastPathComponent()
-            }
-            var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: projectPath, isDirectory: &isDir),
-               isDir.boolValue {
-                return url
-            }
-            return url.deletingLastPathComponent()
-        }
-
-        if let indexStorePath = request.indexStorePath, !indexStorePath.isEmpty {
-            var url = URL(fileURLWithPath: indexStorePath)
-            for _ in 0 ..< 10 {
-                url = url.deletingLastPathComponent()
-                if url.path == "/" {
-                    break
-                }
-                let pkg = url.appendingPathComponent("Package.swift").path
-                if FileManager.default.fileExists(atPath: pkg) {
-                    return url
-                }
-                if let contents = try? FileManager.default.contentsOfDirectory(atPath: url.path),
-                   contents.contains(where: { $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace") }) {
-                    return url
-                }
-            }
-        }
-        return nil
-    }
-}
-
-// MARK: - Workspace diagnostics
-
-/// Classifies a workspace root as SwiftPM vs. Xcode-project and checks
-/// for the build-context bridge that sourcekit-lsp needs to answer
-/// semantic queries. A `.xcodeproj`/`.xcworkspace` without a
-/// `compile_commands.json` or `buildServer.json` at the root is the
-/// canonical "LSP will return empty" configuration: an empty answer there
-/// gets a `sourcekit_lsp_needs_compile_commands` warning. The plan does not
-/// need that file: a green range had the old name read in the source.
-struct WorkspaceDiagnostics {
-    let isXcodeProject: Bool
-    let hasBuildServerBridge: Bool
-
-    init(root: URL) {
-        let fm = FileManager.default
-        let contents = (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
-
-        let hasPackageSwift = contents.contains("Package.swift")
-        let hasXcodeWorkspace = contents.contains(where: {
-            $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace")
-        })
-        // Treat mixed repos (both Package.swift *and* an xcodeproj) as
-        // SPM — the package build is what sourcekit-lsp can resolve
-        // without extra setup.
-        self.isXcodeProject = hasXcodeWorkspace && !hasPackageSwift
-
-        let bridgeFiles = ["compile_commands.json", "buildServer.json"]
-        self.hasBuildServerBridge = bridgeFiles.contains(where: {
-            fm.fileExists(atPath: root.appendingPathComponent($0).path)
-        })
     }
 }

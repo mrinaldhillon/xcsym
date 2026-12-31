@@ -235,45 +235,6 @@ struct RenameNamesTests {
         #expect(sources == ["Main.swift", "New.swift", "Vendored/Extra.swift"])
         #expect(ProjectFiles(under: app.path).packages.map { Coverage.relative($0, to: app.path) } == ["Vendored"])
     }
-
-    // MARK: sourcekit-lsp's locations
-
-    private static func planOver(_ source: String, name: String, ranges: [RenameRange], path: String) throws -> RenamePlan {
-        try source.write(toFile: path, atomically: true, encoding: .utf8)
-        return RenamePlan(
-            usr: "s:x", oldName: name, newName: "renamed", generatedAt: "", indexFreshness: IndexFreshness(staleFiles: 0),
-            ranges: ranges, summary: .counting(ranges), refusal: nil, warnings: []
-        )
-    }
-
-    @Test("sourcekit-lsp's column is matched after a non-ASCII character")
-    func nonASCIIColumns() throws {
-        let path = FixtureBuilder.temporaryRoot.appendingPathComponent("xcsym-utf-\(UUID().uuidString).swift").path
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        // `count` is at UTF-8 column 15 and at UTF-16 offset 13.
-        let range = RenameRange(path: path, line: 1, column: 15, endColumn: 20, tier: .greenIndexstore,
-                                reasons: [.directReference], module: nil, source: .indexstore)
-        let plan = try Self.planOver("_ = [\"é\"]; _=count\n", name: "count", ranges: [range], path: path)
-        let merged = RenamePlanner.reconcile(plan, with: [
-            LSPRefLocation(path: path, line: 0, character: 13, endLine: 0, endCharacter: 18)
-        ])
-        #expect(merged.ranges.map(\.tier) == [.greenVerified])
-        #expect(merged.ranges.map(\.column) == [15])
-    }
-
-    @Test("a sourcekit-lsp location that does not hold the name is left out; one that does has byte columns")
-    func lspOnly() throws {
-        let path = FixtureBuilder.temporaryRoot.appendingPathComponent("xcsym-lsp-\(UUID().uuidString).swift").path
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        let plan = try Self.planOver("}\nlet é = Thing()\n", name: "Thing", ranges: [], path: path)
-        let merged = RenamePlanner.reconcile(plan, with: [
-            LSPRefLocation(path: path, line: 0, character: 0, endLine: 0, endCharacter: 0),
-            LSPRefLocation(path: path, line: 1, character: 8, endLine: 1, endCharacter: 13)
-        ])
-        #expect(merged.ranges.map(\.line) == [2])
-        #expect(merged.ranges.map(\.tier) == [.yellowLspOnly])
-        #expect(try merged.ranges.map(Self.text) == ["Thing"])
-    }
 }
 
 /// Answers with one definition and nothing else.

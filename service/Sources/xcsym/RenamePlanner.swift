@@ -4,9 +4,8 @@ import SwiftParser
 
 // MARK: - RenamePlanner
 //
-// plan(usr:newName:) produces an indexstore-only plan; tier reconciliation
-// against sourcekit-lsp is a separate step (`reconcile`, called by the
-// caller after this returns). Per-occurrence classification:
+// plan(usr:newName:) makes a plan from the index and the source at each place.
+// Per-occurrence classification:
 //   • old name not at the range  → red-stale (wins over every other tier)
 //   • file changed after its unit → red-stale
 //   • name that cannot be read there → yellow-disagreement
@@ -310,6 +309,11 @@ extension RenamePlanner {
         return (ranges, allRead)
     }
 
+    /// A range's place, with links resolved: `/var/...` is `/private/var/...`.
+    private static func rangeKey(_ range: RenameRange) -> String {
+        "\((range.path as NSString).resolvingSymlinksInPath):\(range.line):\(range.column)"
+    }
+
     /// `ranges` and those of `others` at places it does not have, in order.
     static func merged(_ ranges: [RenameRange], _ others: [RenameRange]) -> [RenameRange] {
         var seen = Set(ranges.map(rangeKey))
@@ -435,120 +439,6 @@ extension RenamePlanner {
         return false
     }
 
-    // MARK: - Reconciliation
-
-    /// Merge an indexstore-only plan with sourcekit-lsp locations:
-    ///
-    ///   • indexstore ∩ LSP agree            → green-verified
-    ///   • indexstore only (LSP didn't see)  → yellow-disagreement (source=indexstore)
-    ///   • LSP only (indexstore didn't see)  → yellow-lsp-only (source=sourcekit-lsp)
-    ///   • red-stale ranges stay red-stale, and unchecked names yellow
-    ///
-    /// URIs are realpath-normalized on both sides so `/private/var/...`
-    /// matches `/var/...`. An empty `lspLocations` array with
-    /// `lspConsulted: false` returns the plan with a warnings entry so
-    /// the caller can tell "we didn't ask LSP" from "LSP answered with
-    /// nothing."
-    static func reconcile(
-        _ plan: RenamePlan,
-        with lspLocations: [LSPRefLocation],
-        lspConsulted: Bool = true
-    ) -> RenamePlan {
-        // Pass-through when LSP wasn't available: add a warning so
-        // consumers know the green-indexstore tiers aren't verified.
-        guard lspConsulted else { return unreconciledPlan(plan) }
-
-        let sources = SourceLines()
-        let lspKeys = Set(lspLocations.map { lspKey($0, sources) })
-        let indexstoreKeys = Set(plan.ranges.map(rangeKey))
-        let combined = (upgradedRanges(plan.ranges, lspKeys: lspKeys)
-            + lspOnlyRanges(lspLocations, name: baseName(of: plan.oldName), indexstoreKeys: indexstoreKeys, sources: sources))
-            .sorted(by: RenameRange.locationOrder)
-
-        var warnings = plan.warnings
-        if lspLocations.isEmpty, !warnings.contains(.reconciliationEmpty) {
-            warnings.append(.reconciliationEmpty)
-        }
-
-        return plan.replacingRanges(combined, warnings: warnings)
-    }
-
-    /// Pass-through copy with a `.reconciliationUnavailable` warning,
-    /// used when sourcekit-lsp was never consulted.
-    private static func unreconciledPlan(_ plan: RenamePlan) -> RenamePlan {
-        var updated = plan.warnings
-        if !updated.contains(.reconciliationUnavailable) {
-            updated.append(.reconciliationUnavailable)
-        }
-        return plan.replacingWarnings(updated)
-    }
-
-    /// URIs are realpath-normalized on both sides so `/private/var/...`
-    /// matches `/var/...`.
-    private static func realpath(_ path: String) -> String {
-        (path as NSString).resolvingSymlinksInPath
-    }
-
-    // LSP: 0-indexed line + utf16 character. IndexStoreDB: 1-indexed line
-    // + utf8 column, which a plan's ranges use throughout.
-    private static func lspKey(_ loc: LSPRefLocation, _ sources: SourceLines) -> String {
-        let column = sources.utf8Column(path: loc.path, line: loc.line + 1, utf16Offset: loc.character)
-        return "\(realpath(loc.path)):\(loc.line + 1):\(column)"
-    }
-
-    private static func rangeKey(_ range: RenameRange) -> String {
-        "\(realpath(range.path)):\(range.line):\(range.column)"
-    }
-
-    /// Upgrade tiers for ranges that also appear in LSP output.
-    private static func upgradedRanges(
-        _ ranges: [RenameRange], lspKeys: Set<String>
-    ) -> [RenameRange] {
-        ranges.map { range in
-            // LSP agrees on where a use is; what made a range yellow or red
-            // (its text, a stored name) is not its to clear.
-            if range.tier != .greenIndexstore, range.tier != .greenVerified {
-                return range
-            }
-            if lspKeys.contains(rangeKey(range)) {
-                return range.withTier(.greenVerified)
-            }
-            // Empty LSP response: don't downgrade individual ranges;
-            // surfaced as degraded via the top-level warning path instead.
-            if lspKeys.isEmpty {
-                return range
-            }
-            // `.lspDidNotEcho`, not `.sourcekitLspOnly`: this range is from
-            // indexstore and LSP failed to echo it. The inverse reason
-            // would read backwards to JSON consumers.
-            return range.withTier(.yellowDisagreement).withReasonsMerged([.lspDidNotEcho])
-        }
-    }
-
-    /// LSP-only ranges (occurrences LSP found that indexstore didn't).
-    /// These commonly surface macro-generated call sites. One where the name
-    /// is not written (`Self`, the end of a macro's expansion) is left out.
-    private static func lspOnlyRanges(
-        _ lspLocations: [LSPRefLocation], name: String, indexstoreKeys: Set<String>, sources: SourceLines
-    ) -> [RenameRange] {
-        lspLocations
-            .filter { !indexstoreKeys.contains(lspKey($0, sources)) }
-            .compactMap { loc in
-                let column = sources.utf8Column(path: loc.path, line: loc.line + 1, utf16Offset: loc.character)
-                guard sources.holds(name: name, path: loc.path, line: loc.line + 1, column: column) != false else { return nil }
-                return RenameRange(
-                    path: loc.path,
-                    line: loc.line + 1,
-                    column: column,
-                    endColumn: column + sources.writtenLength(of: name, path: loc.path, line: loc.line + 1, column: column),
-                    tier: .yellowLspOnly,
-                    reasons: [.sourcekitLspOnly, .macroAdjacent],
-                    module: nil,
-                    source: .sourcekitLsp
-                )
-            }
-    }
-
     /// A file the build writes, and writes again: an edit there does not last.
     static func isGenerated(_ path: String) -> Bool {
         [
@@ -568,8 +458,7 @@ extension RenamePlanner {
 
     /// Heuristic match for Xcode toolchain / SDK / user-toolchain paths.
     /// Internal so tests can exercise the classification without
-    /// arranging a real SDK-resolved USR. Covers the common cases;
-    /// LSP-backed reconciliation refines borderline results.
+    /// arranging a real SDK-resolved USR. Covers the common cases.
     static func isSDKPath(_ path: String) -> Bool {
         let prefixes = [
             "/Applications/Xcode.app/",
@@ -659,8 +548,7 @@ struct RenamePlan: Codable {
         )
     }
 
-    /// Return a copy with `ranges` (and recomputed `summary`) replaced —
-    /// used by reconciliation to emit the merged range set.
+    /// Return a copy with `ranges` (and recomputed `summary`) replaced.
     func replacingRanges(_ newRanges: [RenameRange], warnings newWarnings: [RenameWarning]) -> RenamePlan {
         RenamePlan(
             usr: usr,
@@ -717,9 +605,7 @@ struct IndexFreshness: Codable {
     let staleFiles: Int
 }
 
-/// `column` and `endColumn` are 1-indexed UTF-8 byte columns, whichever
-/// source the range is from; sourcekit-lsp's UTF-16 offsets are converted.
-/// The range covers a name's backticks, so the new name replaces it whole.
+/// `column` and `endColumn` are 1-indexed UTF-8 byte columns. The range covers a name's backticks, so the new name replaces it whole.
 struct RenameRange: Codable {
     let path: String
     let line: Int
@@ -740,47 +626,11 @@ struct RenameRange: Codable {
         }
         return lhs.column < rhs.column
     }
-
-    /// Returns a copy with `tier` replaced. Used during reconciliation.
-    func withTier(_ tier: RenameTier) -> RenameRange {
-        RenameRange(
-            path: path, line: line, column: column, endColumn: endColumn,
-            tier: tier, reasons: reasons, module: module, source: source
-        )
-    }
-
-    /// Returns a copy with `newReasons` appended (deduped), preserving
-    /// original order. Used during reconciliation to annotate
-    /// indexstore-only ranges that LSP disagreed with.
-    func withReasonsMerged(_ newReasons: [RenameReason]) -> RenameRange {
-        var merged = reasons
-        for reason in newReasons where !merged.contains(reason) {
-            merged.append(reason)
-        }
-        return RenameRange(
-            path: path, line: line, column: column, endColumn: endColumn,
-            tier: tier, reasons: merged, module: module, source: source
-        )
-    }
-}
-
-/// Minimal LSP-location shape for reconciliation. Kept separate from
-/// LanguageServerProtocol.Location so RenamePlanner compiles without
-/// importing the LSP types (handy for unit tests that hand-craft
-/// locations without touching the LSP package).
-struct LSPRefLocation {
-    let path: String
-    let line: Int // 0-indexed (LSP convention)
-    let character: Int // 0-indexed character in the line
-    let endLine: Int
-    let endCharacter: Int
 }
 
 enum RenameTier: String, Codable {
-    case greenVerified = "green-verified"
     case greenIndexstore = "green-indexstore"
     case yellowDisagreement = "yellow-disagreement"
-    case yellowLspOnly = "yellow-lsp-only"
     case redStale = "red-stale"
 }
 
@@ -789,19 +639,6 @@ enum RenameTier: String, Codable {
 /// compile-time contract now that `RenamePlan.warnings` is
 /// `[RenameWarning]` instead of `[String]`.
 enum RenameWarning: String, Codable, Equatable {
-    case reconciliationUnavailable = "reconciliation_unavailable"
-    case reconciliationEmpty = "reconciliation_empty"
-    case workspaceRootUnresolved = "workspace_root_unresolved"
-    case sourcekitLspNotFound = "sourcekit_lsp_not_found"
-    case sourcekitLspBinaryNotExecutable = "sourcekit_lsp_binary_not_executable"
-    case sourcekitLspLaunchFailed = "sourcekit_lsp_launch_failed"
-    case sourcekitLspTimeout = "sourcekit_lsp_timeout"
-    case sourcekitLspNotRunning = "sourcekit_lsp_not_running"
-    case sourcekitLspProcessTerminated = "sourcekit_lsp_process_terminated"
-    case sourcekitLspProtocolError = "sourcekit_lsp_protocol_error"
-    case sourcekitLspError = "sourcekit_lsp_error"
-    case sourcekitLspNeedsCompileCommands = "sourcekit_lsp_needs_compile_commands"
-    case lspFileReadFailed = "lsp_file_read_failed"
     /// The old name appears in Swift files the index has no unit for; the
     /// plan cannot include uses there.
     case usesOutsideIndex = "uses_outside_index"
@@ -822,9 +659,6 @@ enum RenameReason: String, Codable {
     case notInIndex = "not_in_index"
     case generatedSource = "generated_source"
     case objcBridge = "objc_bridge"
-    case macroAdjacent = "macro_adjacent"
-    case sourcekitLspOnly = "sourcekit_lsp_only"
-    case lspDidNotEcho = "lsp_did_not_echo"
     case fileNewerThanUnit = "file_newer_than_unit"
     case nameNotAtRange = "name_not_at_range"
     case nameNotChecked = "name_not_checked"
@@ -835,48 +669,37 @@ enum RenameReason: String, Codable {
 
 enum OccurrenceSource: String, Codable {
     case indexstore
-    case sourcekitLsp = "sourcekit-lsp"
-    case sourcekitLspTimeout = "sourcekit-lsp-timeout"
     case text
 }
 
 struct PlanSummary: Codable {
-    let greenVerified: Int
     let greenIndexstore: Int
     let yellowDisagreement: Int
-    let yellowLspOnly: Int
     let redStale: Int
 
     static let zero = PlanSummary(
-        greenVerified: 0, greenIndexstore: 0,
-        yellowDisagreement: 0, yellowLspOnly: 0, redStale: 0
+        greenIndexstore: 0, yellowDisagreement: 0, redStale: 0
     )
 
     static func counting(_ ranges: [RenameRange]) -> PlanSummary {
-        var verified = 0, indexstore = 0, disagreement = 0, lspOnly = 0, stale = 0
+        var indexstore = 0, disagreement = 0, stale = 0
         for range in ranges {
             switch range.tier {
-            case .greenVerified: verified += 1
             case .greenIndexstore: indexstore += 1
             case .yellowDisagreement: disagreement += 1
-            case .yellowLspOnly: lspOnly += 1
             case .redStale: stale += 1
             }
         }
         return PlanSummary(
-            greenVerified: verified,
             greenIndexstore: indexstore,
             yellowDisagreement: disagreement,
-            yellowLspOnly: lspOnly,
             redStale: stale
         )
     }
 
     enum CodingKeys: String, CodingKey {
-        case greenVerified = "green_verified"
         case greenIndexstore = "green_indexstore"
         case yellowDisagreement = "yellow_disagreement"
-        case yellowLspOnly = "yellow_lsp_only"
         case redStale = "red_stale"
     }
 }

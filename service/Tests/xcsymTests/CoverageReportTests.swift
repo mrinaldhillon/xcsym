@@ -72,7 +72,7 @@ struct CoverageReportTests {
     func planRenameWarns() async throws {
         let (package, built) = try Self.canaryWithUntargetedFiles()
         defer { try? FileManager.default.removeItem(at: package); built.cleanup() }
-        let processor = await PlanRenameHardeningTests.processorWithoutLSP()
+        let processor = RequestProcessor()
         let symbols = await processor.handle(Request(
             op: "findSymbol", indexStorePath: built.storePath, symbolName: "UserService"
         ))

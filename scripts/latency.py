@@ -8,7 +8,8 @@ binary with the new one. Read only: the tools never write to a project.
 It picks the project's most written names, asks each binary about the same
 symbols in turn, and prints the median and the slowest answer per tool, in
 milliseconds. The first call to each server opens the index and is timed
-apart ("start"). sourcekit-lsp is switched off: its time is not xcsym's.
+apart ("start"). The language server that versions up to 1.3.1 start is switched
+off: its time is not xcsym's.
 
 Usage:
   scripts/latency.py --project DIR BINARY [BINARY ...]

@@ -107,9 +107,7 @@ private enum ToolDefinitions {
     ]
 
     /// No tool edits a source file or a project. What is written is cache: the
-    /// server's own database, and, when `plan_rename` asks sourcekit-lsp, that
-    /// server's index in a package's `.build/index-build`. A tool that edits
-    /// must not carry this mark.
+    /// server's own database. A tool that edits must not carry this mark.
     private static let readOnly = Tool.Annotations(readOnlyHint: true)
 
     static let findReferences = Tool(
@@ -794,8 +792,8 @@ extension Dispatcher {
     // MARK: plan_rename
 
     /// Emits a pretty-printed JSON plan inside a ```json fence, with a
-    /// note when sourcekit-lsp did not check it, and a note naming the files
-    /// among its ranges that changed after the index last read them.
+    /// note naming the files among its ranges that changed after the index
+    /// last read them.
     private static func planRename(_ args: [String: Value], _ processor: RequestProcessor) async -> CallTool.Result {
         guard let usr = args["usr"]?.stringValue, !usr.isEmpty else {
             return error("plan_rename requires 'usr'")
@@ -837,7 +835,7 @@ extension Dispatcher {
             lines.append("⚠️  Plan truncated to \(plan.ranges.count) of \(fullPlan.ranges.count) ranges. Re-invoke with a larger `maxRanges` to see the rest.")
         }
         let notes = [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].map { $0.map { "⚠️  \($0)" } }
-        for note in ([storedNameNote(fullPlan), nameInUseNote(plan), unreconciledNote(plan)] + notes).compactMap({ $0 }) {
+        for note in ([storedNameNote(fullPlan), nameInUseNote(plan)] + notes).compactMap({ $0 }) {
             lines += ["", note]
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
@@ -889,16 +887,6 @@ extension Dispatcher {
         guard plan.warnings.contains(.newNameInUse) else { return nil }
         return "⚠️  '\(plan.newName)' already stands in a file this plan edits. If it is another symbol, a local variable or a "
             + "parameter there, the renamed name can be taken for it, and the code may still build: check those files first."
-    }
-
-    /// The note for a plan sourcekit-lsp did not check, or nil.
-    private static func unreconciledNote(_ plan: RenamePlan) -> String? {
-        guard plan.refusal == nil, !plan.ranges.isEmpty,
-              plan.warnings.contains(.reconciliationUnavailable) || plan.warnings.contains(.reconciliationEmpty)
-        else { return nil }
-        return "⚠️  Not reconciled with sourcekit-lsp: no range is confirmed by the compiler. Green "
-            + "ranges had the old name checked at their line and column. "
-            + "Review the others before editing; see warnings."
     }
 
     /// The note for an answer whose name also appears in Swift files the

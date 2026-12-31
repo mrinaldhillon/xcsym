@@ -72,7 +72,7 @@ struct UnindexedUsesTests {
 
     private static func plan(_ name: String, newName: String = "Renamed", where matches: (SymbolResult) -> Bool) async throws -> RenamePlan {
         let (root, store) = try fixture.get()
-        let processor = await PlanRenameHardeningTests.processorWithoutLSP()
+        let processor = RequestProcessor()
         let symbols = await processor.handle(Request(op: "findSymbol", projectPath: root, indexStorePath: store, symbolName: name))
         let usr = try #require(symbols.symbols?.first(where: matches)?.usr)
         let response = await processor.handle(

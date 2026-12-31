@@ -5,13 +5,11 @@
 #   1. Xcode is installed and selected.
 #   2. `libIndexStore.dylib` is reachable from xcrun.
 #   3. `swiftc` is on the path (required to build from source).
-#   4. `sourcekit-lsp` is discoverable (required for plan_rename
-#      reconciliation beyond the indexstore-only baseline).
-#   5. The xcsym binary is present and executable.
-#   6. An Xcode project can be located (either via `--project` or by
+#   4. The xcsym binary is present and executable.
+#   5. An Xcode project can be located (either via `--project` or by
 #      scanning the current working directory).
-#   7. The index store for that project exists under DerivedData.
-#   8. Source files are not newer than the index (freshness).
+#   6. The index store for that project exists under DerivedData.
+#   7. Source files are not newer than the index (freshness).
 #
 # Each check prints `[ OK ]` or `[FAIL]` with a remediation hint. Exits
 # with status 0 if all checks pass, 1 otherwise.
@@ -141,49 +139,6 @@ if swiftc_path=$(xcrun --find swiftc 2>/dev/null); then
     pass "$swiftc_version"
 else
     fail "swiftc not found via xcrun." "Install Xcode command line tools: xcode-select --install"
-fi
-
-# -------- sourcekit-lsp -----------------------------------------------------
-#
-# plan_rename's LSP reconciliation tier calls textDocument/references
-# against a live sourcekit-lsp process. Without it we still return
-# green-indexstore results, but they're flagged reconciliation_unavailable.
-
-section "sourcekit-lsp"
-
-sklsp_path=""
-# The env override must be authoritative when it's set: if the user
-# points at a file that exists but isn't executable, falling through
-# to xcrun hides the real misconfiguration. Diagnose both cases
-# explicitly — the warning code in xcsym maps to a distinct
-# `sourcekit_lsp_binary_not_executable` remediation (`chmod +x`)
-# that's unrelated to "install via Xcode."
-if [[ -n "${SOURCEKIT_LSP_PATH:-}" ]]; then
-    if [[ ! -e "${SOURCEKIT_LSP_PATH}" ]]; then
-        fail "SOURCEKIT_LSP_PATH=${SOURCEKIT_LSP_PATH} does not exist." \
-             "Unset the env var or point it at a real sourcekit-lsp binary."
-    elif [[ ! -x "${SOURCEKIT_LSP_PATH}" ]]; then
-        fail "SOURCEKIT_LSP_PATH=${SOURCEKIT_LSP_PATH} is not executable." \
-             "Run: chmod +x ${SOURCEKIT_LSP_PATH}"
-    else
-        sklsp_path="$SOURCEKIT_LSP_PATH"
-    fi
-elif xcrun_path=$(xcrun --find sourcekit-lsp 2>/dev/null); then
-    [[ -x "$xcrun_path" ]] && sklsp_path="$xcrun_path"
-elif which_path=$(command -v sourcekit-lsp 2>/dev/null); then
-    sklsp_path="$which_path"
-fi
-
-if [[ -n "$sklsp_path" ]]; then
-    pass "sourcekit-lsp: $sklsp_path"
-    # `sourcekit-lsp --version` is supported on recent toolchains; older
-    # ones exit 0 on --help and nonzero on --version. Tolerate both.
-    if sklsp_version=$("$sklsp_path" --version 2>/dev/null | head -1); then
-        [[ -n "$sklsp_version" ]] && info "Version: $sklsp_version"
-    fi
-elif [[ -z "${SOURCEKIT_LSP_PATH:-}" ]]; then
-    fail "sourcekit-lsp not found on PATH, via xcrun, or at SOURCEKIT_LSP_PATH." \
-         "plan_rename will emit sourcekit_lsp_not_found warnings. Install via the Swift toolchain or Xcode."
 fi
 
 # -------- xcsym binary ----------------------------------------------------

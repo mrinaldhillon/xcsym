@@ -15,10 +15,6 @@ import Testing
 ///   • summary counting
 ///   • red-stale escalation for files changed after their unit
 ///   • JSON round-trip for the full plan shape
-///
-/// LSP-reconciliation tier labels (green-verified, yellow-*) are
-/// covered in `RequestProcessorTests`. This suite intentionally
-/// operates on the indexstore-only code path.
 @Suite("RenamePlanner", .serialized)
 struct RenamePlannerTests {
     // MARK: - Helpers
@@ -53,7 +49,6 @@ struct RenamePlannerTests {
 
         // Summary mirrors the tier distribution.
         #expect(plan.summary.greenIndexstore == plan.ranges.count)
-        #expect(plan.summary.greenVerified == 0)
         #expect(plan.summary.redStale == 0)
     }
 
@@ -366,16 +361,12 @@ struct RenamePlannerTests {
         let mixed: [RenameRange] = [
             range(.greenIndexstore), range(.greenIndexstore),
             range(.redStale),
-            range(.yellowDisagreement),
-            range(.yellowLspOnly),
-            range(.greenVerified)
+            range(.yellowDisagreement)
         ]
         let summary = PlanSummary.counting(mixed)
         #expect(summary.greenIndexstore == 2)
         #expect(summary.redStale == 1)
         #expect(summary.yellowDisagreement == 1)
-        #expect(summary.yellowLspOnly == 1)
-        #expect(summary.greenVerified == 1)
     }
 
     // MARK: - Range cap
@@ -412,124 +403,6 @@ struct RenamePlannerTests {
         #expect(capped.truncated == false)
     }
 
-    // MARK: - SDK path detection
-
-    // MARK: - Reconciliation
-
-    @Test("reconcile: both backends agree → green-verified")
-    func reconcileBothAgree() {
-        let indexstorePlan = Self.makePlan(ranges: [
-            range(path: "/Users/x/App/UserService.swift", line: 10, col: 7, tier: .greenIndexstore)
-        ])
-        let lsp = [
-            LSPRefLocation(
-                path: "/Users/x/App/UserService.swift",
-                line: 9, character: 6, endLine: 9, endCharacter: 17
-            )
-        ]
-        let merged = RenamePlanner.reconcile(indexstorePlan, with: lsp)
-        #expect(merged.ranges.count == 1)
-        #expect(merged.ranges[0].tier == .greenVerified)
-    }
-
-    @Test("reconcile: indexstore only (LSP non-empty but missing this range) → yellow-disagreement")
-    func reconcileIndexstoreOnly() {
-        let indexstorePlan = Self.makePlan(ranges: [
-            range(path: "/Users/x/App/A.swift", line: 10, col: 7, tier: .greenIndexstore)
-        ])
-        // LSP returned something, but for a different range
-        let lsp = [
-            LSPRefLocation(
-                path: "/Users/x/App/B.swift",
-                line: 0, character: 0, endLine: 0, endCharacter: 5
-            )
-        ]
-        let merged = RenamePlanner.reconcile(indexstorePlan, with: lsp)
-        let aRange = merged.ranges.first { ($0.path as NSString).lastPathComponent == "A.swift" }
-        #expect(aRange?.tier == .yellowDisagreement)
-        #expect(aRange?.reasons.contains(.lspDidNotEcho) == true)
-        // Must not carry `.sourcekitLspOnly` — that reason means the
-        // opposite (LSP-only, indexstore didn't see it).
-        #expect(aRange?.reasons.contains(.sourcekitLspOnly) == false)
-    }
-
-    @Test("reconcile: LSP only → yellow-lsp-only range added to plan")
-    func reconcileLspOnlyAdded() {
-        let indexstorePlan = Self.makePlan(ranges: [
-            range(path: "/Users/x/App/A.swift", line: 10, col: 7, tier: .greenIndexstore)
-        ])
-        let lsp = [
-            LSPRefLocation(
-                path: "/Users/x/App/A.swift", line: 9, character: 6, endLine: 9, endCharacter: 17
-            ),
-            LSPRefLocation(
-                path: "/Users/x/App/Macros.swift", line: 0, character: 4, endLine: 0, endCharacter: 15
-            )
-        ]
-        let merged = RenamePlanner.reconcile(indexstorePlan, with: lsp)
-        // 2 ranges: the A.swift (upgraded to green-verified) + Macros.swift (new yellow-lsp-only)
-        #expect(merged.ranges.count == 2)
-        let macroRange = merged.ranges.first { ($0.path as NSString).lastPathComponent == "Macros.swift" }
-        #expect(macroRange?.tier == .yellowLspOnly)
-        #expect(macroRange?.source == .sourcekitLsp)
-        #expect(macroRange?.reasons.contains(.sourcekitLspOnly) == true)
-    }
-
-    @Test("reconcile: LSP not consulted → warnings contains reconciliation_unavailable, tiers unchanged")
-    func reconcileLspNotConsulted() {
-        let plan = Self.makePlan(ranges: [
-            range(path: "/Users/x/App/A.swift", line: 10, col: 7, tier: .greenIndexstore)
-        ])
-        let merged = RenamePlanner.reconcile(plan, with: [], lspConsulted: false)
-        #expect(merged.warnings.contains(.reconciliationUnavailable))
-        #expect(merged.ranges[0].tier == .greenIndexstore, "tier should not change when LSP was not consulted")
-    }
-
-    @Test("reconcile: LSP consulted but empty → reconciliation_empty warning, tiers preserved")
-    func reconcileLspEmpty() {
-        let plan = Self.makePlan(ranges: [
-            range(path: "/Users/x/App/A.swift", line: 10, col: 7, tier: .greenIndexstore)
-        ])
-        let merged = RenamePlanner.reconcile(plan, with: [], lspConsulted: true)
-        #expect(merged.warnings.contains(.reconciliationEmpty))
-        // When LSP is consulted but returns nothing, don't downgrade —
-        // the degraded-backend case is distinct from an actual disagreement.
-        #expect(merged.ranges[0].tier == .greenIndexstore)
-    }
-
-    @Test("reconcile: a range whose name was not read stays yellow even if LSP agrees")
-    func reconcileUncheckedStaysYellow() {
-        let unchecked = range(path: "/tmp/A.swift", line: 3, col: 5, tier: .yellowDisagreement, reasons: [.directReference, .nameNotChecked])
-        let merged = RenamePlanner.reconcile(Self.makePlan(ranges: [unchecked]), with: [
-            LSPRefLocation(path: "/tmp/A.swift", line: 2, character: 4, endLine: 2, endCharacter: 15)
-        ])
-        #expect(merged.ranges.map(\.tier) == [.yellowDisagreement])
-    }
-
-    @Test("reconcile: red-stale ranges stay red-stale even if LSP agrees")
-    func reconcileRedStaleStays() {
-        let plan = Self.makePlan(ranges: [
-            range(path: "/Users/x/App/A.swift", line: 10, col: 7, tier: .redStale, reasons: [.directReference, .fileNewerThanUnit])
-        ])
-        let lsp = [
-            LSPRefLocation(path: "/Users/x/App/A.swift", line: 9, character: 6, endLine: 9, endCharacter: 17)
-        ]
-        let merged = RenamePlanner.reconcile(plan, with: lsp)
-        #expect(merged.ranges[0].tier == .redStale, "red-stale ranges stay red-stale regardless of LSP agreement")
-    }
-
-    // MARK: - Reconciliation test helpers
-
-    private func range(
-        path: String, line: Int, col: Int, tier: RenameTier,
-        reasons: [RenameReason] = [.directReference]
-    ) -> RenameRange {
-        RenameRange(
-            path: path, line: line, column: col, endColumn: col + 11,
-            tier: tier, reasons: reasons, module: nil, source: .indexstore
-        )
-    }
-
     private static func makePlan(ranges: [RenameRange]) -> RenamePlan {
         RenamePlan(
             usr: "c:@test",
@@ -543,6 +416,8 @@ struct RenamePlannerTests {
             warnings: []
         )
     }
+
+    // MARK: - SDK path detection
 
     @Test("isSDKPath heuristic recognizes Xcode, CommandLineTools, and user toolchain paths")
     func sdkHeuristic() {

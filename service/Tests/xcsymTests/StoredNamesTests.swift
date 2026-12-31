@@ -153,7 +153,7 @@ struct StoredNamesTests {
             try await StalenessTests.text(Dispatcher.handle(
                 name: "plan_rename",
                 arguments: ["usr": .string(Self.usr(querier, name, kind: kind)), "newName": .string("renamed"), "indexStorePath": .string(store)],
-                processor: PlanRenameHardeningTests.processorWithoutLSP()
+                processor: RequestProcessor()
             ))
         }
         #expect(try await text("first", "instanceProperty").contains("The name is also stored data"))

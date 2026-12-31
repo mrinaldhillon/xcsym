@@ -26,14 +26,6 @@ sigtermSource.setEventHandler(handler: onSignal)
 sigintSource.resume()
 sigtermSource.resume()
 
-// Last-resort cleanup: if we exit through a path that skips the
-// signal handlers (uncaught fatal, library atexit), SIGTERM any
-// tracked sourcekit-lsp children. SIGKILL on us bypasses this.
-// The function itself, not a closure: a closure written here belongs to the
-// main actor, and `exit` in the signal's task runs it on another thread, which
-// Swift answers by crashing.
-atexit(xcsymTerminateTrackedChildren)
-
 // The session's project (CLAUDE_PROJECT_DIR, else cwd). Runs concurrently with
 // the MCP handshake; a no-op outside an indexed Xcode project.
 Task {
@@ -54,8 +46,8 @@ do {
     failure = error
 }
 
-// Either way, drain the LSP cache and close the databases before the end, so
-// children exit cleanly rather than via atexit SIGTERM.
+// Either way, close the databases before the end: a closed one is saved for the
+// next start.
 await processor.shutdownAll()
 if let failure {
     FileHandle.standardError.write(Data("[xcsym] the connection to Claude Code failed: \(failure)\n".utf8))

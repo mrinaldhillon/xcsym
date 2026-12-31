@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Removed
+- `plan_rename` no longer starts Apple's language server (sourcekit-lsp) to check
+  a plan. For an app target it confirmed nothing, and it marked right places as
+  doubtful. With it go the tiers `green-verified` and `yellow-lsp-only`, the
+  warnings about that server, `SOURCEKIT_LSP_PATH` and the doctor's check. A green
+  place is one where the index has the use and the old name was read in the source.
+
 ## [1.3.1] - 2026-12-30
 
 ### Fixed

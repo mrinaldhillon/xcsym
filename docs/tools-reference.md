@@ -13,9 +13,7 @@ per-tool sections don't repeat them.
 
 Every tool is marked read-only (`readOnlyHint` in `tools/list`), which Claude
 Code asks for before it lets a tool run in plan mode: none edits a source file
-or a project. What they write is cache: the server's own database,
-and, when `plan_rename` asks sourcekit-lsp, that server's index in a package's
-`.build/index-build`.
+or a project. What they write is cache: the server's own database.
 
 ## Locating the index
 
@@ -269,8 +267,8 @@ so the caller can decide what to auto-apply versus flag for review.
 }
 ```
 
-`indexStorePath` also accepted. `projectPath` is strongly recommended
-because sourcekit-lsp's reconciliation pass needs a workspace root.
+`indexStorePath` also accepted. Pass `projectPath` too: the project's sources
+are read for uses the index does not hold.
 
 **Output** — a pretty-printed JSON plan wrapped in a ```json code fence:
 
@@ -287,16 +285,14 @@ because sourcekit-lsp's reconciliation pass needs a workspace root.
       "line": 10,
       "column": 7,
       "endColumn": 18,
-      "tier": "green-verified",
+      "tier": "green-indexstore",
       "reasons": ["direct_reference"],
       "source": "indexstore"
     }
   ],
   "summary": {
-    "green_verified": 5,
-    "green_indexstore": 2,
-    "yellow_disagreement": 0,
-    "yellow_lsp_only": 1,
+    "green_indexstore": 7,
+    "yellow_disagreement": 1,
     "red_stale": 0
   },
   "refusal": null,
@@ -312,18 +308,15 @@ rest.
 
 ### Column encoding
 
-`column` and `endColumn` are 1-indexed **UTF-8 byte columns**, whichever
-source a range is from; sourcekit-lsp's UTF-16 offsets are converted. The
-range covers a name's backticks, so the new name replaces it whole.
+`column` and `endColumn` are 1-indexed **UTF-8 byte columns**. The range
+covers a name's backticks, so the new name replaces it whole.
 
 ### Tiers
 
 | Tier                  | Meaning                                                      |
 | --------------------- | ------------------------------------------------------------ |
-| `green-verified`      | The old name was read at the range, and sourcekit-lsp reports it too. |
-| `green-indexstore`    | The old name was read at the range; LSP not consulted or returned empty. |
-| `yellow-disagreement` | LSP does not report the range, the name could not be checked there, or it is not in the index, is also stored data, or has the other language's name (see its reasons). Read it before editing. |
-| `yellow-lsp-only`     | LSP found this range but indexstore didn't (macro sites).    |
+| `green-indexstore`    | The index has the use, and the old name was read at the range. |
+| `yellow-disagreement` | The name could not be checked there, or the use is not in the index, is also stored data, or has the other language's name (see its reasons). Read it before editing. |
 | `red-stale`           | The old name is not at the range, or the file changed after the index last read it. Do not apply as is. |
 
 ### Refusals
@@ -365,18 +358,13 @@ was classified. Known codes:
 - `extension_member` — occurrence of the extended type at an
   `extension` header; renaming this site requires touching the
   extension too.
-- `macro_adjacent` — LSP-only range with no indexstore counterpart
-  (commonly macro-expanded call sites).
-- `sourcekit_lsp_only` — LSP saw this range; indexstore did not.
-- `lsp_did_not_echo` — indexstore saw this range but LSP did not
-  echo it back (the range is downgraded to yellow-disagreement).
 - `file_newer_than_unit` — the file changed after the index last read it.
 - `name_not_at_range` — the old name does not stand at this line and
   column of the file as it is now (an older build's line, or a reference
   written another way, such as `Self`). A row the compiler generated is
   left out of the plan instead, since nothing is written there.
 - `name_not_checked` — the file cannot be read to compare the name. The range
-  is yellow, and stays so when LSP agrees.
+  is yellow.
 - `memberwise_label` — a stored property's label at a call of the struct's
   memberwise initializer, read in the source: the index does not always hold it.
 - `name_is_stored` — the declaration of a name that is also data: a property
@@ -403,23 +391,8 @@ was classified. Known codes:
 
 ### Warnings
 
-`warnings` collects non-fatal diagnostics that describe degraded
-reconciliation. Common codes:
+`warnings` says where the plan may be incomplete, or collide with another name:
 
-- `reconciliation_unavailable` — sourcekit-lsp was not consulted.
-- `reconciliation_empty` — LSP answered with zero locations.
-- `workspace_root_unresolved` — neither `projectPath` nor
-  `indexStorePath` lets us pick a root for LSP.
-- `sourcekit_lsp_not_found` — no sourcekit-lsp binary on this machine.
-- `sourcekit_lsp_binary_not_executable` — `SOURCEKIT_LSP_PATH` points
-  at a file that exists but lacks the exec bit (`chmod +x` it).
-- `sourcekit_lsp_launch_failed` — binary found, spawn / handshake failed.
-- `sourcekit_lsp_timeout` — references query exceeded its deadline.
-- `sourcekit_lsp_process_terminated` — child process exited between requests.
-- `sourcekit_lsp_not_running` — client was shut down before the request landed.
-- `sourcekit_lsp_protocol_error` — server returned an LSP `ResponseError`.
-- `sourcekit_lsp_error` — catch-all for unexpected error types; see stderr.
-- `lsp_file_read_failed` — could not read the declaration file for `didOpen`.
 - `call_labels_not_read` — a call of a memberwise initializer could not be
   read to its end; a label there may be missing.
 - `uses_outside_index` — the old name also appears in Swift files the index
@@ -428,10 +401,6 @@ reconciliation. Common codes:
 - `new_name_in_use` — the new name already stands in a file the plan edits. If
   it is another symbol or a local name there, the renamed one can be taken for
   it, and the code may still build.
-- `sourcekit_lsp_needs_compile_commands` — LSP answered with zero locations
-  in an Xcode project that has no `compile_commands.json` or
-  `buildServer.json`, where it finds an app target's build settings. The plan
-  holds without it: a green range had the old name read in the source.
 
 ---
 
@@ -439,7 +408,6 @@ reconciliation. Common codes:
 
 | Variable                      | Effect                                                                 |
 | ----------------------------- | ---------------------------------------------------------------------- |
-| `SOURCEKIT_LSP_PATH`          | Override the auto-detected sourcekit-lsp binary path.                  |
 | `XCSYM_DISABLE_PLAN_RENAME` | Set to `1` to make `plan_rename` refuse every request (kill switch).   |
 | `CLAUDE_PROJECT_DIR`          | The project the session-start hook checks and the server opens at launch; overrides CWD. For an agent in a git worktree of the same repository, the hook checks the worktree. |
 

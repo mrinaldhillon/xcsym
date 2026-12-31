@@ -1,5 +1,5 @@
 {
-  "originHash" : "ad5d5f94ecede0b56a012407ccd5a850a47a7b086eee93d58907c9d904c968df",
+  "originHash" : "088e7dd62ed113effa42242a62f6e2fd6faeb739309d65f75972de86b5c2c456",
   "pins" : [
     {
       "identity" : "indexstore-db",
@@ -107,15 +107,6 @@
       "state" : {
         "revision" : "7c6ad0fc39d0763e0b699210e4124afd5041c5df",
         "version" : "1.6.4"
-      }
-    },
-    {
-      "identity" : "swift-tools-protocols",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swiftlang/swift-tools-protocols.git",
-      "state" : {
-        "branch" : "main",
-        "revision" : "49678017c7b83a90a27f56b05c39a19bc2d1c608"
       }
     },
     {

@@ -148,25 +148,6 @@ final class SourceLines {
         name.utf8.count + (hasBacktick(path: path, line: line, column: column) ? 2 : 0)
     }
 
-    /// The 1-based UTF-8 column of a 0-based UTF-16 offset in a line. The same
-    /// number plus one when the line cannot be read, which holds for ASCII.
-    func utf8Column(path: String, line: Int, utf16Offset: Int) -> Int {
-        guard let text = string(path: path, line: line) else { return utf16Offset + 1 }
-        let index = text.utf16.index(text.startIndex, offsetBy: utf16Offset, limitedBy: text.endIndex) ?? text.endIndex
-        return text.utf8.distance(from: text.startIndex, to: index) + 1
-    }
-
-    /// The 0-based UTF-16 offset of a 1-based UTF-8 column in a line.
-    func utf16Offset(path: String, line: Int, utf8Column: Int) -> Int {
-        guard let text = string(path: path, line: line) else { return utf8Column - 1 }
-        let index = text.utf8.index(text.startIndex, offsetBy: utf8Column - 1, limitedBy: text.endIndex) ?? text.endIndex
-        return text.utf16.distance(from: text.startIndex, to: index)
-    }
-
-    private func string(path: String, line: Int) -> String? {
-        text(path: path, line: line).flatMap { String(bytes: $0, encoding: .utf8) }
-    }
-
     private static func continuesIdentifier(_ byte: UInt8) -> Bool {
         byte >= 0x80 || byte == UInt8(ascii: "_") || Character(UnicodeScalar(byte)).isLetter
             || Character(UnicodeScalar(byte)).isNumber

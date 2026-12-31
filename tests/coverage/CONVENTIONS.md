@@ -15,9 +15,9 @@ A range is a **true reference** if a correct rename of the target symbol would n
 
 ## Out of scope (flag explicitly)
 
-- **Protocol-default-implementation witnesses.** A rename of a protocol method requires renaming every conforming type's witness method; IndexStoreDB tracks these as `.overrideOf` on per-requirement USRs, and `RenamePlanner` does not follow this chain today. The LSP-reconciliation leg closes part of this gap; ground truth for protocol methods should omit witness sites and record them in `caveats`.
+- **Protocol-default-implementation witnesses.** A rename of a protocol method requires renaming every conforming type's witness method; IndexStoreDB tracks these as `.overrideOf` on per-requirement USRs, and `RenamePlanner` does not follow this chain today. Ground truth for protocol methods should omit witness sites and record them in `caveats`.
 - **Cross-language (Swift ↔ ObjC) bridging.** `@objc` renames require matching ObjC selectors. Out of scope.
-- **Macro-expansion references.** Covered by the LSP leg (yellow-lsp-only tier) once the reconciliation step is wired.
+- **Macro-expansion references.** Not covered: ground truth records only what the index holds.
 - **String literals naming the symbol.** E.g. `"UserService"` in a log message. Rename would not automatically touch these.
 - **Comments and docstrings.** Not part of the plan.
 
