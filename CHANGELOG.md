@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-30
+
 ### Added
 - An index that the swift-language-server plugin keeps of an Xcode project is read
   beside Xcode's, and alone where Xcode has none, as in a new worktree. Answers are
