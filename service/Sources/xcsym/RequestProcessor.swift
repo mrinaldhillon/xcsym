@@ -9,6 +9,15 @@ actor RequestProcessor {
     /// The session's folder, from the launch-time warm-up: named in the error
     /// when a call passes no project, never used in its place.
     private var sessionDirectory: String?
+    /// Where the kept indexes are, and how long an answer waits for one to be
+    /// brought up to date. Tests give their own.
+    private let keptFolder: String
+    private let patience: Duration
+
+    init(keptFolder: String = KeptIndex.folder, patience: Duration = .seconds(3)) {
+        self.keptFolder = keptFolder
+        self.patience = patience
+    }
 
     func handle(_ request: Request) async -> Response {
         switch request.op {
@@ -52,6 +61,9 @@ actor RequestProcessor {
             let occurrences = rows.filter { asked.exact.contains($0.usr) } + rows.filter { !asked.exact.contains($0.usr) }
             var found = Self.naming(stale: querier, Response(occurrences: occurrences))
             found.sdkFunctionsLeftOut = asked.sdkLeftOut
+            if let symbolName, occurrences.isEmpty {
+                found.staleFiles = Self.changedFiles(mentioning: symbolName, querier: querier, request: request)
+            }
             // Name each symbol in the answer, so rows of same-named symbols
             // can be told apart.
             found.symbols = Set(occurrences.map(\.usr)).sorted().compactMap { querier.symbolSummary(usr: $0) }
@@ -81,6 +93,9 @@ actor RequestProcessor {
             let answer = querier.findSymbolAnswer(symbolName: symbolName)
             var response = Response(symbols: answer.symbols)
             response.sdkFunctionsLeftOut = answer.sdkLeftOut
+            if answer.symbols.isEmpty {
+                response.staleFiles = Self.changedFiles(mentioning: symbolName, querier: querier, request: request)
+            }
             return response
         } catch {
             return Response(error: error.localizedDescription)
@@ -164,13 +179,11 @@ actor RequestProcessor {
 
     private func handleStatus(_ request: Request) async -> Response {
         do {
-            let storePath = try DerivedDataLocator.indexStorePath(
-                projectPath: request.projectPath,
-                indexStorePath: request.indexStorePath,
-                sessionDirectory: sessionDirectory
-            )
-            let querier = try await querierForStore(storePath, projectPath: request.projectPath)
+            let storePath = try locate(projectPath: request.projectPath, indexStorePath: request.indexStorePath)
+            let querier = try await querierForStore(storePath, projectPath: request.projectPath, waits: false)
             var status = querier.status(storePath: storePath)
+            status.keptStore = querier.kept?.storePath
+            status.isKept = querier.kept?.isKept ?? false
             status.additionalStores = querier.stores.dropFirst().map(\.path)
             status.staleRebuiltByPackage = status.staleFiles.filter(querier.rebuiltByPackageOnly)
             let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: storePath)
@@ -205,6 +218,13 @@ actor RequestProcessor {
         let stale = querier.staleFiles(among: paths)
         response.staleFiles = stale
         response.staleRebuiltByPackage = stale.filter(querier.rebuiltByPackageOnly)
+    }
+
+    /// The project's files that changed after the index last read them and mention
+    /// `name`, which the index does not have: it can have been added there.
+    private static func changedFiles(mentioning name: String, querier: IndexQuerier, request: Request) -> [String] {
+        guard let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath) else { return [] }
+        return Coverage.files(querier.staleFiles(among: querier.sources(under: root)), mentioning: RenamePlanner.baseName(of: name))
     }
 
     /// `response` with the files that mention `name` where its uses may be
@@ -277,65 +297,11 @@ actor RequestProcessor {
     func warmUp(projectPath: String?, indexStorePath: String? = nil) async -> Bool {
         sessionDirectory = projectPath
         do {
-            let storePath = try DerivedDataLocator.indexStorePath(
-                projectPath: projectPath,
-                indexStorePath: indexStorePath
-            )
-            _ = try await querierForStore(storePath, projectPath: projectPath)
+            let storePath = try locate(projectPath: projectPath, indexStorePath: indexStorePath)
+            _ = try await querierForStore(storePath, projectPath: projectPath, waits: false)
             return true
         } catch {
             return false
-        }
-    }
-
-    // MARK: - Helpers
-
-    private func makeQuerier(_ request: Request) async throws -> IndexQuerier {
-        let storePath = try DerivedDataLocator.indexStorePath(
-            projectPath: request.projectPath,
-            indexStorePath: request.indexStorePath,
-            sessionDirectory: sessionDirectory
-        )
-        return try await querierForStore(storePath, projectPath: request.projectPath)
-    }
-
-    /// The cached querier for a store, or a new one, with the project's local
-    /// package stores attached and every store refreshed against the sources.
-    /// Opening awaits the unit reader, and the actor takes other requests
-    /// meanwhile, so the cache is checked again before a second querier is
-    /// built for the same store.
-    private func querierForStore(_ storePath: String, projectPath: String? = nil) async throws -> IndexQuerier {
-        let querier: IndexQuerier
-        if let cached = querierCache[storePath] {
-            querier = cached
-        } else {
-            let reader = try await UnitReader.open(storePath: storePath, libraryPath: indexStoreLibraryPath())
-            if let cached = querierCache[storePath] {
-                querier = cached
-            } else {
-                querier = try IndexQuerier(storePath: storePath, reader: reader)
-                querierCache[storePath] = querier
-            }
-        }
-        if let root = Coverage.projectRoot(projectPath: projectPath, storePath: storePath) {
-            await attachPackageStores(to: querier, under: root)
-        }
-        try querier.refresh()
-        return querier
-    }
-
-    /// Attach the local package stores under `root` that the querier does not
-    /// read yet. A store that cannot be opened is skipped and said on stderr;
-    /// the answer then comes from the stores that could.
-    private func attachPackageStores(to querier: IndexQuerier, under root: String) async {
-        let attached = Set(querier.stores.map { IndexQuerier.canonical($0.path) })
-        for path in Coverage.packageStores(of: querier.listFiles(under: root).packages) where !attached.contains(IndexQuerier.canonical(path)) {
-            do {
-                let reader = try await UnitReader.open(storePath: path, libraryPath: indexStoreLibraryPath())
-                try querier.addStore(path: path, reader: reader)
-            } catch {
-                FileHandle.standardError.write(Data("xcsym: skipping package store \(path): \(error)\n".utf8))
-            }
         }
     }
 
@@ -353,5 +319,90 @@ actor RequestProcessor {
     /// whole store.
     func shutdownAll() {
         querierCache.removeAll()
+    }
+}
+
+// MARK: - Opening the stores
+
+extension RequestProcessor {
+    private func makeQuerier(_ request: Request) async throws -> IndexQuerier {
+        let storePath = try locate(projectPath: request.projectPath, indexStorePath: request.indexStorePath)
+        return try await querierForStore(storePath, projectPath: request.projectPath)
+    }
+
+    /// The store to open: the one given, else Xcode's for the project, else, where
+    /// Xcode has none (a new worktree), the kept index.
+    private func locate(projectPath: String?, indexStorePath: String?) throws -> String {
+        do {
+            return try DerivedDataLocator.indexStorePath(
+                projectPath: projectPath, indexStorePath: indexStorePath, sessionDirectory: sessionDirectory
+            )
+        } catch {
+            guard let projectPath, let root = Coverage.projectRoot(projectPath: projectPath, storePath: ""),
+                  let kept = KeptIndex.find(projectPath: projectPath, root: root, in: keptFolder)
+            else { throw error }
+            return kept.storePath
+        }
+    }
+
+    /// The cached querier for a store, or a new one, with the project's local
+    /// package stores and its kept index attached, and every store refreshed
+    /// against the sources. While the kept index is being brought up to date, an
+    /// answer that `waits` does so for at most `patience`.
+    /// Opening awaits the unit reader, and the actor takes other requests
+    /// meanwhile, so the cache is checked again before a second querier is
+    /// built for the same store.
+    private func querierForStore(_ storePath: String, projectPath: String? = nil, waits: Bool = true) async throws -> IndexQuerier {
+        let querier: IndexQuerier
+        if let cached = querierCache[storePath] {
+            querier = cached
+        } else {
+            let reader = try await UnitReader.open(storePath: storePath, libraryPath: indexStoreLibraryPath())
+            if let cached = querierCache[storePath] {
+                querier = cached
+            } else {
+                querier = try IndexQuerier(storePath: storePath, reader: reader)
+                querierCache[storePath] = querier
+            }
+        }
+        guard let root = Coverage.projectRoot(projectPath: projectPath, storePath: storePath) else {
+            try querier.refresh()
+            return querier
+        }
+        await attachPackageStores(to: querier, under: root)
+        let kept = KeptIndex.find(projectPath: projectPath, root: root, in: keptFolder)
+        if let kept { await attach([kept.storePath], to: querier) }
+        try querier.refresh(kept: kept)
+
+        let end = ContinuousClock.now + patience
+        while waits, !Task.isCancelled, case let awaited = querier.awaited(), !awaited.isEmpty {
+            if ContinuousClock.now >= end {
+                querier.giveUp(awaited)
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+            try querier.refresh(kept: KeptIndex.find(projectPath: projectPath, root: root, in: keptFolder))
+        }
+        return querier
+    }
+
+    /// Attach the local package stores under `root`.
+    private func attachPackageStores(to querier: IndexQuerier, under root: String) async {
+        await attach(Coverage.packageStores(of: querier.listFiles(under: root).packages), to: querier)
+    }
+
+    /// Attach those of the stores at `paths` that the querier does not read yet. A
+    /// store that cannot be opened is skipped and said on stderr; the answer then
+    /// comes from the stores that could.
+    private func attach(_ paths: [String], to querier: IndexQuerier) async {
+        let attached = Set(querier.stores.map { IndexQuerier.canonical($0.path) })
+        for path in paths where !attached.contains(IndexQuerier.canonical(path)) {
+            do {
+                let reader = try await UnitReader.open(storePath: path, libraryPath: indexStoreLibraryPath())
+                try querier.addStore(path: path, reader: reader)
+            } catch {
+                FileHandle.standardError.write(Data("xcsym: skipping the store \(path): \(error)\n".utf8))
+            }
+        }
     }
 }

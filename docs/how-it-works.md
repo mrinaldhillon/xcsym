@@ -189,6 +189,22 @@ give the same symbol IDs (USRs) for the same module, so answers merge
 (measured on the audited project: 9,463 of 9,473 symbols agree; the rest are
 code that changed between the two builds).
 
+**An index that a language server keeps is read too.** The
+[swift-language-server](https://github.com/mrinaldhillon/ios-dev-tools/blob/main/docs/swift-language-server.md)
+plugin can keep an index of an Xcode project up to date, app targets included,
+whether or not Xcode is open. `xcsym` finds it by the project's folder, through
+the `state.json` in `~/Library/Application Support/ios-dev-tools/lsp/` (or
+`IOS_LSP_HOME`), and only reads: it starts no program and writes nothing there.
+
+- It is one more store under the unit rule above. Of a file's numbered entries
+  there (`Old.o`, `Old~1.o`) only the one written last counts: the others can hold
+  old text and still be newer than the file.
+- Where Xcode has no index of the project, as in a new worktree, it answers alone.
+- While the language server runs, an answer waits for the files it still has to
+  read, 3 seconds at most: usually some 0.2 to 0.4 after an edit. A file not read
+  by then is named as changed, and not waited for again until it changes.
+- `status` names it, and says whether a language server keeps it now.
+
 ## DerivedData resolution
 
 Finding the right `Index.noindex/DataStore` from a project path:

@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import IndexStoreDB
 
@@ -22,14 +21,14 @@ import IndexStoreDB
 /// synchronously before each query, rather than listening, means a query never
 /// races the listener and an idle server does no work.
 final class IndexQuerier {
-    /// Xcode's store first, then local packages' own stores.
+    /// Xcode's store first, then local packages' own stores and the kept index.
     private(set) var stores: [IndexStoreSource]
-    /// Xcode's store: the one the querier was opened for.
+    /// The store the querier was opened for: Xcode's, or without one the kept index.
     let storePath: String
     /// Source file (canonical path) → newest write of a unit that answers for it.
     private var newestUnitWrite: [String: Date] = [:]
-    /// Source files (canonical paths) with a unit in an Xcode store: Xcode
-    /// re-indexes them. The rest are re-indexed by their package's build.
+    /// Source files (canonical paths) with a unit in an Xcode store or in the kept
+    /// index: Xcode re-indexes them. The rest are re-indexed by their package's build.
     private var xcodeIndexed: Set<String> = []
     /// Source files (canonical paths) with a dropped unit for a platform no
     /// answering unit is for, and the platforms of each
@@ -42,6 +41,10 @@ final class IndexQuerier {
     private var sourceDates: [String: Date] = [:]
     /// Paths and their canonical form, for one request.
     private var realPaths: [String: String] = [:]
+    /// The kept index as of the last `refresh()`, when the project has one.
+    private(set) var kept: KeptIndex?
+    /// Files that an answer waited for in vain, with their date then.
+    private var givenUp: [String: Date] = [:]
     /// The project's files, listed anew for each request (`listFiles(under:)`).
     private var project: ProjectFiles?
     /// What a file's `#if` lines test, and the file's date then.
@@ -399,8 +402,8 @@ extension IndexQuerier {
         return try IndexQuerier(storePath: storePath, reader: reader)
     }
 
-    /// Also read the store at `path` (a local package's own). Takes effect at
-    /// the next `refresh()`.
+    /// Also read the store at `path` (a local package's own, or the kept index).
+    /// Takes effect at the next `refresh()`.
     func addStore(path: String, reader: UnitReader) throws {
         guard !stores.contains(where: { Self.canonical($0.path) == Self.canonical(path) }) else { return }
         try stores.append(IndexStoreSource(path: path, reader: reader))
@@ -413,7 +416,9 @@ extension IndexQuerier {
     ///
     /// Every request begins here, so when neither a unit nor a source has
     /// changed since the last one, that is all it finds out.
-    func refresh() throws {
+    func refresh(kept: KeptIndex? = nil) throws {
+        self.kept = kept
+        if let store = keptStore, !store.isKept { store.isKept = true }
         realPaths = [:]
         var isChanged = false
         for (index, store) in stores.enumerated() where try store.reload(required: index == 0) {
@@ -441,7 +446,7 @@ extension IndexQuerier {
             }
         }
         newestUnitWrite = newest
-        xcodeIndexed = Set(stores.filter(\.isXcodeStore).flatMap { store in
+        xcodeIndexed = Set(stores.filter { $0.isXcodeStore || $0.isKept }.flatMap { store in
             store.table.units.filter { !$0.mainFile.isEmpty }.map { Self.canonical($0.mainFile) }
         })
         platformGaps = Dictionary(
@@ -451,8 +456,36 @@ extension IndexQuerier {
         )
     }
 
+    /// The store of the kept index among those read.
+    private var keptStore: IndexStoreSource? {
+        kept.flatMap { kept in stores.first { Self.canonical($0.path) == Self.canonical(kept.storePath) } }
+    }
+
+    /// The files the keeper is about to read, with their dates: those it owes, and
+    /// those newer than every entry of theirs, which it has not noticed yet. Not
+    /// those given up at the same date.
+    func awaited() -> [String: Date] {
+        guard let kept, kept.isKept else { return [:] }
+        var files = kept.owed
+        for unit in keptStore?.table.units ?? [] {
+            if let changed = sourceDates[unit.mainFile], changed > unit.modified, fileState(unit.mainFile) == .stale {
+                files.insert(real(unit.mainFile))
+            }
+        }
+        var unread: [String: Date] = [:]
+        for file in files { unread[file] = UnitTable.fileModified(file) }
+        givenUp = givenUp.filter { unread[$0.key] == $0.value }
+        return unread.filter { givenUp[$0.key] != $0.value }
+    }
+
+    /// Do not wait again for `files` until they change: the keeper has much to
+    /// read, or cannot read them.
+    func giveUp(_ files: [String: Date]) {
+        givenUp.merge(files) { $1 }
+    }
+
     /// Whether only a package's own build or language server re-indexes
-    /// `path`: no Xcode store holds a unit for it.
+    /// `path`: no Xcode store holds a unit for it, nor does the kept index.
     func rebuiltByPackageOnly(_ path: String) -> Bool {
         !xcodeIndexed.contains(Self.canonical(path))
     }
@@ -512,13 +545,13 @@ extension IndexQuerier {
     // MARK: - Staleness per file
 
     /// Where `path` stands against the index: stale when the file changed
-    /// after its newest answering unit was written. Decided from the index's
-    /// own dates, so it holds whoever changed the file, and clears as soon as
-    /// Xcode re-indexes it.
+    /// after its newest answering unit was written, or its keeper still has to
+    /// read it. Decided from the index's own dates, so it holds whoever changed
+    /// the file, and clears as soon as Xcode re-indexes it.
     func fileState(_ path: String) -> FileState {
         guard let modified = UnitTable.fileModified(path) else { return .missing }
         guard let written = newestUnitWrite[real(path)] ?? newestIncludingUnitWrite(path) else { return .noUnit }
-        return modified > written ? .stale : .current
+        return modified > written || kept?.owed.contains(real(path)) ?? false ? .stale : .current
     }
 
     /// When the index last read the source file `path`.
@@ -551,106 +584,6 @@ extension IndexQuerier {
     /// Index paths may be real (`/private/var/...`) where callers pass links.
     static func canonical(_ path: String) -> String {
         (path as NSString).resolvingSymlinksInPath
-    }
-}
-
-// MARK: - One store
-
-/// One index store the querier reads, with its own IndexStoreDB database
-/// (opened with explicit output units) and the units registered in it.
-final class IndexStoreSource {
-    let path: String
-    let db: IndexStoreDB
-    private let reader: UnitReader
-    private let unitsDirectory: String
-    private(set) var table = UnitTable(units: [])
-    private var unitsDirectoryWrite: Date?
-    /// Output file → unit write time, for the units now registered.
-    private(set) var registered: [String: Date] = [:]
-
-    /// Xcode's store (`…/Index.noindex/DataStore`, written by the Xcode app
-    /// and by xcodebuild), as against a package's own (`swift build`'s, or
-    /// sourcekit-lsp's under `.build/index-build`).
-    var isXcodeStore: Bool {
-        (path as NSString).standardizingPath.hasSuffix("/Index.noindex/DataStore")
-    }
-
-    init(path: String, reader: UnitReader) throws {
-        self.db = try IndexStoreDB(
-            storePath: path,
-            databasePath: Self.databaseDirectory(for: path),
-            library: loadIndexStoreLibrary(),
-            useExplicitOutputUnits: true,
-            waitUntilDoneInitializing: true,
-            listenToUnitEvents: false
-        )
-        self.path = path
-        self.reader = reader
-        self.unitsDirectory = (path as NSString).appendingPathComponent("v5/units")
-    }
-
-    /// Where IndexStoreDB keeps this store's lookup database. Under it,
-    /// each process works in `v13/p<pid>-…`, and a closed database is moved to
-    /// `v13/saved` for the next start to take over. Keyed by a hash of the
-    /// store's full real path: stores whose paths end alike (one project's
-    /// clones and worktrees, whose package stores all end in
-    /// `.build/index-build/<triple>/debug/index/store`) must never share a
-    /// saved database. The readable tail is only for people looking in $TMPDIR.
-    /// Where the database folders go: `XCSYM_DB_DIR` when set (the test
-    /// runner points it at a folder it removes after the run), else the per-user
-    /// temporary folder. On macOS `NSTemporaryDirectory()` does not follow a
-    /// changed `TMPDIR`.
-    static var databaseRoot: String {
-        ProcessInfo.processInfo.environment["XCSYM_DB_DIR"].flatMap { $0.isEmpty ? nil : $0 }
-            ?? NSTemporaryDirectory()
-    }
-
-    static func databaseDirectory(for storePath: String) -> String {
-        let real = (storePath as NSString).resolvingSymlinksInPath
-        let hash = SHA256.hash(data: Data(real.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
-        let tail = String(real.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: " ", with: "_").suffix(40))
-        return (databaseRoot as NSString).appendingPathComponent("xcsym-db-\(hash)\(tail)")
-    }
-
-    /// Re-read the units when the unit directory changed. The first read must
-    /// succeed when `required`; later reads can meet a unit Xcode is still
-    /// writing, so a failure keeps the previous units and retries next time.
-    /// Says whether the units were read again.
-    func reload(required: Bool) throws -> Bool {
-        let directoryWrite = UnitTable.fileModified(unitsDirectory)
-        guard table.units.isEmpty || directoryWrite != unitsDirectoryWrite else { return false }
-        do {
-            table = try reader.read()
-            unitsDirectoryWrite = directoryWrite
-            return true
-        } catch where !(required && table.units.isEmpty) {
-            FileHandle.standardError.write(Data(
-                "xcsym: re-reading the units of \(path) failed (\(error)); answering from the previous units\n".utf8
-            ))
-            return false
-        }
-    }
-
-    /// Register `outputs` as the units that answer: drop the ones no longer
-    /// chosen, import the ones that are new or were rewritten since.
-    func register(_ outputs: [String]) {
-        let written = Dictionary(table.units.map { ($0.outputFile, $0.modified) }, uniquingKeysWith: { max($0, $1) })
-        var selected: [String: Date] = [:]
-        for output in outputs {
-            selected[output] = written[output]
-        }
-        let dropped = registered.keys.filter { selected[$0] == nil }
-        let new = selected.keys.filter { registered[$0] != selected[$0] }
-        if !dropped.isEmpty {
-            db.removeUnitOutFilePaths(dropped, waitForProcessing: true)
-        }
-        // Rewritten ones too: `processUnitsForOutputPathsAndWait`, meant for them,
-        // takes in only the first of several (indexstore-db 4ee7a49 does not clear
-        // the buffer it makes each unit's name in).
-        if !new.isEmpty {
-            db.addUnitOutFilePaths(new, waitForProcessing: true)
-        }
-        registered = selected
     }
 }
 

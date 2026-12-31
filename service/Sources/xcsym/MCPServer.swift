@@ -324,7 +324,7 @@ enum Dispatcher {
         var lines: [String] = []
         if occurrences.isEmpty {
             lines.append("No references found for '\(name)'. \(notFoundHint)")
-            for note in [sdkNote(resp.sdkFunctionsLeftOut, name: name), uncoveredNote(resp)].compactMap({ $0 }) {
+            for note in [sdkNote(resp.sdkFunctionsLeftOut, name: name), changedNote(resp, name: name), uncoveredNote(resp)].compactMap({ $0 }) {
                 lines.append("\n⚠️  \(note)")
             }
         } else {
@@ -422,7 +422,7 @@ enum Dispatcher {
         var lines = symbols.isEmpty
             ? ["No symbols found for '\(symbolName)'. \(notFoundHint)"]
             : symbolLines(symbols, name: symbolName)
-        if let note = sdkNote(resp.sdkFunctionsLeftOut, name: symbolName, inFindSymbol: true) {
+        for note in [sdkNote(resp.sdkFunctionsLeftOut, name: symbolName, inFindSymbol: true), changedNote(resp, name: symbolName)].compactMap({ $0 }) {
             lines.append("\n⚠️  \(note)")
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
@@ -568,6 +568,14 @@ extension Dispatcher {
 // MARK: - Notes on a name's answer
 
 extension Dispatcher {
+    /// The note for a name the index does not have, naming the files changed since
+    /// the index last read them that mention it, or nil.
+    static func changedNote(_ resp: Response, name: String) -> String? {
+        guard let files = resp.staleFiles, !files.isEmpty else { return nil }
+        return "\(staleHeader), and mentioning '\(RenamePlanner.baseName(of: name))': "
+            + files.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ") + ". The index lacks what was added there."
+    }
+
     /// The SDK's functions a bare name matched by their labels and left out,
     /// and how to ask for one. find_symbol lists no symbol of the SDK, even by
     /// its full name, so its note sends the caller to find_references.
@@ -719,12 +727,12 @@ extension Dispatcher {
 
         var lines: [String] = [
             "Index store: \(status.indexStorePath)",
-            "Last updated: \(status.indexMtime ?? "unknown")"
+            "Last updated: \(status.indexMtime ?? "unknown")\(keeping(status.indexStorePath, status))"
         ]
         for store in status.additionalStores {
             let written = IndexQuerier.newestDirectoryWrite(inTreeAt: store)
                 .map { ISO8601DateFormatter().string(from: $0) } ?? "unknown"
-            lines.append("Also read: \(store) (last updated \(written))")
+            lines.append("Also read: \(store) (last updated \(written)\(keeping(store, status)))")
         }
 
         // Decided per file from the index's own unit dates: a file is listed
@@ -734,6 +742,12 @@ extension Dispatcher {
         lines.append(contentsOf: coverageLines(status))
 
         return .init(content: [text(lines.joined(separator: "\n"))])
+    }
+
+    /// For the kept index, whether its keeper runs.
+    private static func keeping(_ store: String, _ status: StatusResult) -> String {
+        guard store == status.keptStore else { return "" }
+        return status.isKept ? ", kept up to date by a language server" : ", no language server keeps it now"
     }
 
     /// The status lines on the stale files, by what re-indexes them.

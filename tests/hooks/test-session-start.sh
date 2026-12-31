@@ -48,7 +48,7 @@ chmod +x "$SHIM/defaults"
 run_hook() {
     local proj_dir="$1" home="${2:-$root/home}" path="${3:-$SHIM:$PATH}"
     mkdir -p "$home"
-    output=$(CLAUDE_PROJECT_DIR="$proj_dir" HOME="$home" PATH="$path" bash "$HOOK" 2>&1 </dev/null)
+    output=$(CLAUDE_PROJECT_DIR="$proj_dir" HOME="$home" IOS_LSP_HOME="" PATH="$path" bash "$HOOK" 2>&1 </dev/null)
     status=$?
 }
 
@@ -599,6 +599,41 @@ case "$doctor" in
     *) fail "case23: expected the doctor to count the same file, got: '$doctor'" ;;
 esac
 ok 'in a folder that is in no repository, the files of repositories inside it are counted'
+
+# ── Case 24: an index that a language server keeps (KeptIndex.swift) ──────────
+# It counts beside Xcode's, and alone where Xcode has none.
+home24="$root/home24"
+p24="$(cd -P "$root" && pwd -P)/case24/Kept"
+kept24="$home24/Library/Application Support/ios-dev-tools/lsp/Kept-1-iphone"
+ds24="$home24/Library/Developer/Xcode/DerivedData/Kept-abc/Index.noindex/DataStore"
+mkdir -p "$p24/Kept.xcodeproj" "$kept24/index-store/v5/units" "$ds24"
+: > "$p24/Part.swift"
+touch -t 200001010000 "$ds24"
+touch -t 200101010000 "$p24/Part.swift"
+state24() {
+    printf '{"format": %s, "project": "%s", "indexStorePath": "%s", "owed": {}}' "$1" "$2" "$kept24/index-store" > "$kept24/state.json"
+}
+state24 1 "$p24/Kept.xcodeproj"
+run_hook "$p24" "$home24"
+case "$output" in
+    *"no Swift file is newer"*) ;;
+    *) fail "case24: expected the kept index's last write to count, got: '$output'" ;;
+esac
+rm -r "$home24/Library/Developer"
+run_hook "$p24" "$home24"
+case "$output" in
+    *"no Swift file is newer"*) ;;
+    *) fail "case24: expected the kept index to do without one of Xcode's, got: '$output'" ;;
+esac
+for other in "2 $p24/Kept.xcodeproj" "1 $p24/Elsewhere/Kept.xcodeproj"; do
+    state24 "${other%% *}" "${other#* }"
+    run_hook "$p24" "$home24"
+    case "$output" in
+        *"No Xcode index found for Kept"*) ;;
+        *) fail "case24: used a state of another format or project ($other): '$output'" ;;
+    esac
+done
+ok 'an index kept by a language server counts, beside one of Xcode or alone'
 
 # ── Case 19: the plugin registers both starts ─────────────────────────────────
 HOOKS_JSON="${SCRIPT_DIR}/../../hooks/hooks.json"

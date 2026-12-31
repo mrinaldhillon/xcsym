@@ -58,8 +58,8 @@ The source tree:
 - `service/Sources/xcsym/RequestProcessor.swift` — an actor that caches
   `IndexQuerier` instances by store path and routes internal ops.
 - `service/Sources/xcsym/Queries.swift` — the actual IndexStoreDB queries,
-  fanned out over Xcode's store and any local package stores
-  (`IndexStoreSource`, one database each).
+  fanned out over Xcode's store, any local package stores and the kept index
+  (`IndexStoreSource.swift`, one database each).
 - `service/Sources/xcsym/Coverage.swift` — the project's Swift files that
   have no unit (outside every built target), those mentioning a name, and the
   local packages' own index stores under their `.build`.
@@ -71,6 +71,11 @@ The source tree:
   file, module, output file, write time) and chooses the ones that answer:
   per main file and module, every unit at least as new as the source, else
   the newest; none for a source that is gone.
+- `service/Sources/xcsym/KeptIndex.swift` — the index that `ios-lsp` keeps of an
+  Xcode project: found through its `state.json`, only read. Its rules are a
+  contract with `ios-dev-tools` (docs/swift-language-server.md there, format 1);
+  `hooks/session-start.sh` finds it the same way. `RequestProcessor.querierForStore`
+  waits, 3 seconds at most, for what the keeper still has to read.
 - `service/Sources/xcsym/RenamePlanner.swift` — `plan_rename`: the family of
   symbols renamed together, and a tier and reasons per range. Its helpers:
   `SourceLines.swift` (reads the source at a range) and `SwiftText.swift` (parses

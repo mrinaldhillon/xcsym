@@ -215,7 +215,29 @@ if [[ -z "$DATA_STORE" ]]; then
     DATA_STORE="$FALLBACK_STORE"
 fi
 
-if [[ -z "$DATA_STORE" || ! -d "$DATA_STORE/Index.noindex/DataStore" ]]; then
+# kept_store: the index that a language server keeps for this project, as in
+# KeptIndex.swift, or nothing. Of several, one a platform, the one written last.
+kept_store() {
+    local home="$HOME/Library/Application Support/ios-dev-tools/lsp" state project newest=""
+    if [[ "${IOS_LSP_HOME:-}" == /* ]]; then home="$IOS_LSP_HOME"; fi
+    field() { plutil -extract "$1" raw -o - "$2" 2>/dev/null || true; }
+    for state in "$home"/*/state.json; do
+        [[ -f "$state" && "$(field format "$state")" == 1 ]] || continue
+        project=$(physical "$(field project "$state")")
+        [[ "${project%/*}" == "$PROJECT_DIR" && -d "$(field indexStorePath "$state")/v5/units" ]] || continue
+        # With several projects in the folder, only the one named.
+        if [[ "$project" != "$PROJECT" ]] && (( $(ls -d "$PROJECT_DIR"/*.xcodeproj 2>/dev/null | wc -l) > 1 )); then continue; fi
+        if [[ -z "$newest" || "$state" -nt "$newest" ]]; then newest="$state"; fi
+    done
+    if [[ -n "$newest" ]]; then field indexStorePath "$newest"; fi
+}
+KEPT_STORE=$(kept_store)
+
+INDEX_STORES=()
+if [[ -n "$DATA_STORE" && -d "$DATA_STORE/Index.noindex/DataStore" ]]; then INDEX_STORES+=("$DATA_STORE/Index.noindex/DataStore"); fi
+if [[ -n "$KEPT_STORE" ]]; then INDEX_STORES+=("$KEPT_STORE"); fi
+
+if (( ${#INDEX_STORES[@]} == 0 )); then
     # Most packages are never opened in Xcode: nothing is missing there.
     if [[ "$IS_PACKAGE" == yes ]]; then exit 0; fi
     emit "[xcsym] No Xcode index found for ${PROJECT_NAME}, which the xcsym MCP tools need." \
@@ -224,8 +246,6 @@ if [[ -z "$DATA_STORE" || ! -d "$DATA_STORE/Index.noindex/DataStore" ]]; then
 fi
 
 if [[ -n "$MARK" ]]; then mkdir -p "$MARK" 2>/dev/null || true; fi
-
-INDEX_STORE="${DATA_STORE}/Index.noindex/DataStore"
 
 # ── Check staleness: count Swift files newer than the index's newest write ───
 #
@@ -249,11 +269,11 @@ INDEX_STORE="${DATA_STORE}/Index.noindex/DataStore"
 # `-nt` is a bash mtime comparison, so this needs no `stat` and stays neutral
 # between the GNU and BSD flavours the two agent surfaces resolve.
 
-FRESH_REF="$INDEX_STORE"
+FRESH_REF="${INDEX_STORES[0]}"
 while IFS= read -r d; do
     [[ -n "$d" ]] || continue
     [[ "$d" -nt "$FRESH_REF" ]] && FRESH_REF="$d"
-done < <(find "$INDEX_STORE" -type d 2>/dev/null)
+done < <(find "${INDEX_STORES[@]}" -type d 2>/dev/null)
 
 # own_files <root>: the files listed on standard input, without those of another
 # checkout inside <root>, such as a worktree in .claude/worktrees. The list also

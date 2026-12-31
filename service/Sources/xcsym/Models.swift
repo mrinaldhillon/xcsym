@@ -84,6 +84,10 @@ struct StatusResult: Codable {
     var uncoveredFiles: [String] = []
     /// Local packages' own stores read beside `indexStorePath`.
     var additionalStores: [String] = []
+    /// The one among `indexStorePath` and `additionalStores` that a language
+    /// server keeps up to date (`KeptIndex`), and whether one does so now.
+    var keptStore: String?
+    var isKept = false
     /// The stale files that only a package's own build re-indexes.
     var staleRebuiltByPackage: [String] = []
     /// Files whose code for another platform the index has not read since
@@ -111,7 +115,8 @@ struct Response: Codable {
     var renamePlan: RenamePlan?
     /// The SDK's functions a bare name matched by their labels and left out.
     var sdkFunctionsLeftOut: SDKFunctionsLeftOut?
-    /// Files named in this answer that changed after the index last read them.
+    /// Files named in this answer that changed after the index last read them; for
+    /// a name the index does not have, those that mention it.
     var staleFiles: [String]?
     /// The `staleFiles` that only a package's own build re-indexes; the rest
     /// Xcode re-indexes.

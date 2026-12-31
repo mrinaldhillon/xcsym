@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- An index that the swift-language-server plugin keeps of an Xcode project is read
+  beside Xcode's, and alone where Xcode has none, as in a new worktree. Answers are
+  then right after an edit with Xcode closed: they wait for the file to be read,
+  usually 0.2 to 0.4 seconds and 3 at most, and name it if it was not. The plugin
+  does this for app targets only where that is switched on there. `status` names
+  the index and says whether it is being kept up to date.
+- An answer that finds nothing under a name says which changed files mention it.
+
 ### Removed
 - `plan_rename` no longer starts Apple's language server (sourcekit-lsp) to check
   a plan. For an app target it confirmed nothing, and it marked right places as

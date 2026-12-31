@@ -411,6 +411,7 @@ was classified. Known codes:
 | Variable                      | Effect                                                                 |
 | ----------------------------- | ---------------------------------------------------------------------- |
 | `XCSYM_DISABLE_PLAN_RENAME` | Set to `1` to make `plan_rename` refuse every request (kill switch).   |
+| `IOS_LSP_HOME`                | Where to look for an index that a language server keeps ([how it works](how-it-works.md)), instead of `~/Library/Application Support/ios-dev-tools/lsp`; an absolute path. |
 | `CLAUDE_PROJECT_DIR`          | The project the session-start hook checks and the server opens at launch; overrides CWD. For an agent in a git worktree of the same repository, the hook checks the worktree. |
 
 ---
