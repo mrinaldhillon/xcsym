@@ -133,7 +133,7 @@ and the Swift patterns `plan_rename` is tested on in
 | `find_references` | Occurrences with file, line, column, role: by `usr` for one symbol, or by name grouped by symbol. |
 | `find_definition` | The canonical definition site. |
 | `find_overrides` | Every override or implementation of a method, at every level, and what it overrides itself. |
-| `find_conformances` | Types conforming to a protocol, found through its requirements. |
+| `find_conformances` | Types declared to conform to a protocol, or to one that refines it. |
 | `blast_radius` | Minimal set of files affected by editing a file. |
 | `status` | The index stores read, when last written, the files changed since, and the Swift files with no index. |
 | `plan_rename` | Semantic rename plan tiered by confidence — see [docs/tools-reference.md](docs/tools-reference.md#tiers) for tier definitions. |
@@ -150,7 +150,7 @@ and the Swift patterns `plan_rename` is tested on in
 Run `xcsym-doctor`: Claude Code puts the plugin's `bin/` on its shell's PATH,
 so ask Claude to run it, or run `./bin/xcsym-doctor` in a checkout. It checks
 the platform, Xcode, `libIndexStore`, `swiftc`, the binary and the freshness of
-Xcode's index. Symptoms, fixes and what the doctor does not see are in
+the index. Symptoms, fixes and what the doctor does not see are in
 [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Development

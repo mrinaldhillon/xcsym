@@ -14,10 +14,9 @@ project's DerivedData, and index freshness — each line prints `OK` or
 to point at a specific project instead of auto-detecting from the current
 directory.
 
-The doctor looks only at Xcode's index under DerivedData, not at local
-packages' stores or an [index that a language server
-keeps](how-it-works.md#an-index-that-a-language-server-keeps). Where only a
-kept index exists, as in a new worktree, it reports a failure while the tools answer.
+The doctor looks at Xcode's index under DerivedData and at an [index that a
+language server keeps](how-it-works.md#an-index-that-a-language-server-keeps),
+not at local packages' own stores.
 
 If the doctor is green but Claude still isn't using the tools, check
 `/plugin` and `/xcsym:status` in a Claude Code session to confirm the
@@ -81,12 +80,6 @@ The index stores a function with its argument labels (`fetchUser(id:)`). Its
 bare name (`fetchUser`) finds it whatever the labels, but the beginning of a
 name (`fetch`) finds nothing. An Objective-C method is named by its selector
 (`save:completion:`); the first part of a selector (`save`) does not find it.
-
-## `find_conformances` shows no results for a Swift protocol
-
-It finds conforming types through the requirements they implement, so a
-protocol with no requirements has none found. A word search for the protocol's
-name finds the declarations that name it.
 
 ## Install from source on a fresh machine
 

@@ -10,6 +10,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.1] - 2027-01-01
+
+### Fixed
+- `find_conformances` finds every type declared to conform. It missed those of a
+  protocol with no requirements, or that only refines another, and those that use a
+  default implementation, where it named the protocol itself. A file that mentions
+  the protocol and that the index has not read is named, also when nothing is found.
+  A dependency's type that the project makes conform is shown where the project
+  writes that. The answer lists 100 types at most and says how many there are;
+  `maxResults` raises that.
+- `find_overrides` names a file that mentions the method and that the index has not
+  read, also when nothing is found.
+- `xcsym-doctor` counts an index that a language server keeps, and no longer fails
+  where there is no other.
+- The descriptions of `status` and `find_references` say what the tools print.
+
+### Removed
+- The benchmark and coverage pages and their scripts: the figures were of another
+  version, and the benchmark no longer ran.
+
 ## [1.4.0] - 2026-12-30
 
 ### Added
