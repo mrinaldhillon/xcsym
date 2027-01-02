@@ -121,6 +121,9 @@ struct Response: Codable {
     /// The `staleFiles` that only a package's own build re-indexes; the rest
     /// Xcode re-indexes.
     var staleRebuiltByPackage: [String]?
+    /// For find_overrides and find_conformances: files that changed after the index
+    /// last read them and mention the name asked about (`uncoveredName`).
+    var changedMentioning: [String]?
     /// Files whose code for another platform the index has not read since
     /// they changed, that mention the name asked about.
     var otherPlatformFiles: [String]?
@@ -131,7 +134,7 @@ struct Response: Codable {
     /// Swift files the index has no unit for that mention the name asked
     /// about (relative to the project root); for blast_radius, all of them.
     var uncoveredFiles: [String]?
-    /// The name searched for in `uncoveredFiles` and `otherPlatformFiles`;
+    /// The name searched for in `uncoveredFiles`, `otherPlatformFiles` and `changedMentioning`;
     /// nil for blast_radius.
     var uncoveredName: String?
     /// For blast_radius: where the asked file stands against the index

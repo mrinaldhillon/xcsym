@@ -92,7 +92,8 @@ final class SourceLines {
         offset(path: path, line: line, column: column).flatMap { parsed(path)?.hasAttribute(attribute, variableAt: $0) } ?? false
     }
 
-    /// `line:column` of what the protocol at the place requires of `Self`.
+    /// `line:column` of what the protocol at the place requires of `Self`, or of
+    /// what the type alias there stands for.
     func selfRequirements(path: String, line: Int, column: Int) -> Set<String> {
         guard let start = offset(path: path, line: line, column: column), let lines = files[path] ?? nil else { return [] }
         return Set((parsed(path)?.selfRequirements(ofProtocolAt: start) ?? []).map { place(of: $0, in: lines) }.map { "\($0.line):\($0.column)" })

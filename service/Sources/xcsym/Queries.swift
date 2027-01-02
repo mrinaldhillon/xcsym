@@ -238,50 +238,49 @@ final class IndexQuerier {
 
     // MARK: - findConformances
 
-    /// Types conforming to the protocol `usr`, one result per type at its
-    /// definition site.
+    /// The project's types declared to conform to the protocol `usr`, or to one that
+    /// refines it: one result per type, at its definition, or where the conformance
+    /// is written for a type the project does not define (`extension Array: P`, or
+    /// an extension of a dependency's type).
     ///
-    /// IndexStoreDB records no direct class→protocol relation; conformance
-    /// shows up only as a per-method `.overrideOf` from each witness to its
-    /// protocol requirement. So: gather the protocol's requirements (its
-    /// `.childOf` children), find each requirement's `.overrideOf` witnesses,
-    /// then walk each witness's `.childOf` relation up to its enclosing type.
+    /// The index relates a protocol (`.baseOf`) to each type, extension or protocol
+    /// whose inheritance clause names it, itself or through a type alias. What a
+    /// protocol asks for in a where clause is read in the source. A subclass
+    /// that only inherits a conformance has no such relation and is not in the result.
     func findConformances(usr: String) -> [OccurrenceResult] {
-        let requirements = occurrences(relatedToUSR: usr, roles: [.childOf])
-        let requirementUSRs = Set(requirements.map(\.symbol.usr))
-
-        var seenTypeUSRs = Set<String>()
+        var protocols = [usr]
+        var seen: Set<String> = [usr]
         var results: [OccurrenceResult] = []
-
-        for reqUSR in requirementUSRs {
-            let witnesses = occurrences(relatedToUSR: reqUSR, roles: [.overrideOf])
-            for witness in witnesses {
-                for relation in witness.relations where relation.roles.contains(.childOf) {
-                    let typeUSR = relation.symbol.usr
-                    guard seenTypeUSRs.insert(typeUSR).inserted else { continue }
-
-                    let defs = occurrences(ofUSR: typeUSR, roles: [.definition])
-                    guard let def = defs.first(where: { !$0.location.isSystem }) else {
+        let sources = SourceLines()
+        var declared: [String: [SymbolOccurrence]] = [:]
+        let isOutside = { (place: SymbolOccurrence) in RenamePlanner.isOutsideProject(place.location.path) }
+        while let next = protocols.popLast() {
+            protocols += protocolsRequiring(next, sources: sources, declared: &declared).map(\.usr)
+                .filter { seen.insert($0).inserted }
+            for occurrence in occurrences(ofUSR: next, roles: [.baseOf]) {
+                for relation in occurrence.relations where relation.roles.contains(.baseOf) {
+                    // The SDK's own types are left out, its protocols followed.
+                    guard relation.symbol.kind == .protocol || !occurrence.location.isSystem else { continue }
+                    let type = extended(by: relation.symbol)
+                    guard seen.insert(type.usr).inserted else { continue }
+                    guard type.kind != .protocol else {
+                        protocols.append(type.usr)
                         continue
                     }
+                    let defined = definition(of: type.usr).flatMap { isOutside($0) && !isOutside(occurrence) ? nil : $0 }
+                    let place = defined ?? occurrence
                     results.append(OccurrenceResult(
-                        usr: typeUSR,
-                        symbolName: def.symbol.name,
-                        path: def.location.path,
-                        line: def.location.line,
-                        column: def.location.utf8Column,
-                        roles: def.roles.humanReadable
+                        usr: type.usr,
+                        symbolName: type.name,
+                        path: place.location.path,
+                        line: place.location.line,
+                        column: place.location.utf8Column,
+                        roles: place.roles.humanReadable
                     ))
                 }
             }
         }
-
-        return results.sorted {
-            if $0.path != $1.path {
-                return $0.path < $1.path
-            }
-            return $0.line < $1.line
-        }
+        return results.sorted { ($0.path, $0.line) < ($1.path, $1.line) }
     }
 
     // MARK: - blastRadius

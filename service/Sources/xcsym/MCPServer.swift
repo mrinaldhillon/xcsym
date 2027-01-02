@@ -114,8 +114,8 @@ private enum ToolDefinitions {
         name: "find_references",
         description: "List where a Swift or Objective-C symbol is used: file, line, column and role. Pass usr, from " +
             "find_symbol, for exactly one symbol. A symbolName matches every symbol of that name, in any type or " +
-            "module, and the answer groups the rows by symbol. It also names the files that mention the name and " +
-            "that the index has nothing for, and the places where the source has the name and the index no symbol. " +
+            "module, and the answer groups the rows by symbol. It also names files that mention the name and that " +
+            "the index has nothing for and, for one symbol, places where the source has the name and the index no symbol. " +
             "Enough for reading who uses a symbol; a rename, a deletion or a signature change also needs a word " +
             "search of the name.",
         inputSchema: Schema.object(
@@ -190,13 +190,14 @@ private enum ToolDefinitions {
 
     static let findConformances = Tool(
         name: "find_conformances",
-        description: "Find the types that conform to a Swift protocol, also through a type alias or in an extension in " +
-            "another file.",
+        description: "Find the types declared to conform to a protocol, or to one that refines it, also through a type " +
+            "alias or in an extension in another file. Leaves out subclasses that only inherit the conformance.",
         inputSchema: Schema.object(
             properties: [
                 "usr": Schema.string(usrDescription),
                 "projectPath": Schema.projectParams["projectPath"]!,
-                "indexStorePath": Schema.projectParams["indexStorePath"]!
+                "indexStorePath": Schema.projectParams["indexStorePath"]!,
+                "maxResults": Schema.integer("Most types to return.", min: 1, max: 500, default: 100)
             ],
             required: ["usr"]
         ),
@@ -223,8 +224,9 @@ private enum ToolDefinitions {
 
     static let status = Tool(
         name: "status",
-        description: "Check how fresh the whole index is: where it is, when it was last written, every source file that " +
-            "changed after the index last read it and, with projectPath, the Swift files the index has nothing for. " +
+        description: "Check how fresh the whole index is: where it is, when it was last written, how many source files " +
+            "changed after the index last read them, with the first 20, and, with projectPath, how many Swift files in " +
+            "each folder the index has nothing for. " +
             "The other tools already name such files where an answer depends on them.",
         inputSchema: Schema.object(
             properties: [
@@ -506,15 +508,18 @@ enum Dispatcher {
             return error(err)
         }
         let occurrences = resp.occurrences ?? []
-        if occurrences.isEmpty {
-            return .init(content: [text("No conformances found for USR '\(usr)'.")])
-        }
-        var lines = ["Found \(occurrences.count) conformance(s):\n"]
-        for occ in occurrences {
+        let maxResults = max(1, args["maxResults"]?.intValue ?? 100)
+        var lines = [occurrences.isEmpty
+            ? "No conformances found for USR '\(usr)'."
+            : "Found \(occurrences.count) conformance(s):\n"]
+        for occ in occurrences.prefix(maxResults) {
             lines.append("  \(occ.symbolName)  at \(occ.path):\(occ.line)")
         }
-        for note in [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
+        for note in [staleNote(resp), addedNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
             lines.append("\n⚠️  \(note)")
+        }
+        if occurrences.count > maxResults {
+            lines.append("\nResults truncated. Increase maxResults to see all \(occurrences.count) conformances.")
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
     }
@@ -541,9 +546,6 @@ extension Dispatcher {
         }
         let occurrences = resp.occurrences ?? []
         let overridden = resp.overridden ?? []
-        if occurrences.isEmpty, overridden.isEmpty {
-            return .init(content: [text("No overrides found for USR '\(usr)'.")])
-        }
         var lines = [occurrences.isEmpty
             ? "No overrides found for USR '\(usr)'."
             : "Found \(occurrences.count) override(s) or implementation(s), at every level:\n"]
@@ -558,7 +560,7 @@ extension Dispatcher {
                 lines.append("  \(site)  (\(symbol.name))  \(symbol.usr)")
             }
         }
-        for note in [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
+        for note in [staleNote(resp), addedNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
             lines.append("\n⚠️  \(note)")
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
@@ -571,8 +573,18 @@ extension Dispatcher {
     /// The note for a name the index does not have, naming the files changed since
     /// the index last read them that mention it, or nil.
     static func changedNote(_ resp: Response, name: String) -> String? {
-        guard let files = resp.staleFiles, !files.isEmpty else { return nil }
-        return "\(staleHeader), and mentioning '\(RenamePlanner.baseName(of: name))': "
+        mentionNote(resp.staleFiles, name: RenamePlanner.baseName(of: name))
+    }
+
+    /// The same note for find_overrides and find_conformances: such a file can
+    /// declare an override or a conforming type that the answer lacks.
+    static func addedNote(_ resp: Response) -> String? {
+        resp.uncoveredName.flatMap { mentionNote(resp.changedMentioning, name: $0) }
+    }
+
+    private static func mentionNote(_ files: [String]?, name: String) -> String? {
+        guard let files, !files.isEmpty else { return nil }
+        return "\(staleHeader), and mentioning '\(name)': "
             + files.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ") + ". The index lacks what was added there."
     }
 

@@ -81,11 +81,27 @@ extension IndexQuerier {
         occurrences(ofUSR: usr, roles: [.definition]).first { !$0.location.isSystem }
     }
 
+    /// The name of the symbol `usr`, from the first occurrence the index gives.
+    func name(ofUSR usr: String) -> String? {
+        var name: String?
+        for store in stores where name == nil {
+            store.db.forEachSymbolOccurrence(byUSR: usr, roles: [.definition, .declaration, .reference]) { occurrence in
+                name = occurrence.symbol.name
+                return false
+            }
+        }
+        return name
+    }
+
     /// The type `occurrence` is declared in, directly or in an extension of it.
     func parent(of occurrence: SymbolOccurrence) -> Symbol? {
-        guard let parent = occurrence.relations.first(where: { $0.roles.contains(.childOf) })?.symbol else { return nil }
-        guard parent.kind == .extension else { return parent }
-        return occurrences(relatedToUSR: parent.usr, roles: [.extendedBy]).first?.symbol
+        occurrence.relations.first { $0.roles.contains(.childOf) }.map { extended(by: $0.symbol) }
+    }
+
+    /// The type that `symbol` extends, when it is an extension, else `symbol`.
+    func extended(by symbol: Symbol) -> Symbol {
+        guard symbol.kind == .extension else { return symbol }
+        return occurrences(relatedToUSR: symbol.usr, roles: [.extendedBy]).first?.symbol ?? symbol
     }
 
     /// The type and its extensions: the index gives each a symbol of its own,
@@ -127,14 +143,37 @@ extension IndexQuerier {
     }
 
     /// `protocol Saved where Self: Codable`: the index has the names, not that
-    /// the protocol inherits from them.
-    private func selfRequirements(ofProtocol usr: String) -> [Symbol] {
-        guard let symbol = definition(of: usr), symbol.symbol.kind == .protocol else { return [] }
+    /// the protocol inherits from them. Of a type alias, the types it stands for.
+    private func selfRequirements(ofProtocol usr: String, sources: SourceLines = SourceLines()) -> [Symbol] {
+        guard let symbol = definition(of: usr), [.protocol, .typealias].contains(symbol.symbol.kind) else { return [] }
         let place = symbol.location
-        let required = SourceLines().selfRequirements(path: place.path, line: place.line, column: place.utf8Column)
+        let required = sources.selfRequirements(path: place.path, line: place.line, column: place.utf8Column)
         guard !required.isEmpty else { return [] }
         return occurrences(inFile: place.path)
             .filter { required.contains("\($0.location.line):\($0.location.utf8Column)") }.map(\.symbol)
+    }
+
+    /// The project's protocols that ask for `usr` in such a clause, and its type
+    /// aliases that stand for it. The last declaration before the name is then theirs,
+    /// so no other file is parsed. `declared` keeps each file's declarations, in
+    /// their order, for the next protocol asked about.
+    func protocolsRequiring(_ usr: String, sources: SourceLines, declared: inout [String: [SymbolOccurrence]]) -> [Symbol] {
+        let position = { (place: SymbolLocation) in (place.line, place.utf8Column) }
+        let named = occurrences(ofUSR: usr, roles: [.reference]).filter { !$0.location.isSystem && !$0.roles.contains(.baseOf) }
+        var found: [Symbol] = []
+        for (file, uses) in Dictionary(grouping: named, by: \.location.path).sorted(by: { $0.key < $1.key }) {
+            let inFile = declared[file] ?? occurrences(inFile: file)
+                .filter { $0.roles.contains(.definition) && !$0.roles.contains(.implicit) }
+                .sorted { position($0.location) < position($1.location) }
+            declared[file] = inFile
+            let before = uses.compactMap { use in inFile.last { position($0.location) < position(use.location) }?.symbol }
+            found += Dictionary(before.map { ($0.usr, $0) }, uniquingKeysWith: { first, _ in first }).values.filter { symbol in
+                // A generic parameter and an associated type are of the kind `typealias` too.
+                [.protocol, .typealias].contains(symbol.kind) && symbol.subKind == .none
+                    && selfRequirements(ofProtocol: symbol.usr, sources: sources).contains { $0.usr == usr }
+            }
+        }
+        return found
     }
 
     private func isManagedObject(_ usr: String) -> Bool {

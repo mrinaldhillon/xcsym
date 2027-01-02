@@ -64,13 +64,19 @@ struct SwiftText {
     }
 
     /// Offsets of the types that the protocol named at `offset` requires of
-    /// `Self` in its where clause.
+    /// `Self` in its where clause, or that the type alias named there stands for.
     func selfRequirements(ofProtocolAt offset: Int) -> [Int] {
-        let declaration = tree.token(at: AbsolutePosition(utf8Offset: offset))?.parent?.as(ProtocolDeclSyntax.self)
-        let requirements = declaration?.genericWhereClause?.requirements ?? []
-        return requirements.compactMap { $0.requirement.as(ConformanceRequirementSyntax.self) }
-            .filter { $0.leftType.trimmedDescription == "Self" }
-            .flatMap { $0.rightType.tokens(viewMode: .sourceAccurate).filter(Self.isName) }
+        let named = tree.token(at: AbsolutePosition(utf8Offset: offset))?.parent
+        var types: [TypeSyntax] = []
+        if let alias = named?.as(TypeAliasDeclSyntax.self) {
+            types = [alias.initializer.value]
+        } else if let requirements = named?.as(ProtocolDeclSyntax.self)?.genericWhereClause?.requirements {
+            types = requirements.compactMap { $0.requirement.as(ConformanceRequirementSyntax.self) }
+                .filter { $0.leftType.trimmedDescription == "Self" }.map(\.rightType)
+        }
+        // The name of each type, not of a generic argument: `Box<P>` only mentions P.
+        return types.flatMap { $0.as(CompositionTypeSyntax.self)?.elements.map(\.type) ?? [$0] }
+            .compactMap { $0.as(IdentifierTypeSyntax.self)?.name ?? $0.as(MemberTypeSyntax.self)?.name }
             .map(\.positionAfterSkippingLeadingTrivia.utf8Offset)
     }
 

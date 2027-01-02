@@ -126,12 +126,9 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            let found = querier.findOverrides(usr: usr)
-            let overridden = querier.findOverridden(usr: usr)
-            var named = Self.naming(stale: querier, Response(occurrences: found))
-            named.overridden = overridden
-            let name = found.first?.symbolName ?? overridden.first?.name
-            return Self.covering(named, querier: querier, request: request, name: name)
+            var response = Response(occurrences: querier.findOverrides(usr: usr))
+            response.overridden = querier.findOverridden(usr: usr)
+            return Self.namingUnread(response, mentioning: usr, querier: querier, request: request)
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -146,8 +143,7 @@ actor RequestProcessor {
         do {
             let querier = try await makeQuerier(request)
             let found = querier.findConformances(usr: usr)
-            let named = Self.naming(stale: querier, Response(occurrences: found))
-            return Self.covering(named, querier: querier, request: request, name: found.first?.symbolName)
+            return Self.namingUnread(Response(occurrences: found), mentioning: usr, querier: querier, request: request)
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -218,6 +214,21 @@ actor RequestProcessor {
         let stale = querier.staleFiles(among: paths)
         response.staleFiles = stale
         response.staleRebuiltByPackage = stale.filter(querier.rebuiltByPackageOnly)
+    }
+
+    /// `response` with the files that mention the symbol `usr` and that the index has
+    /// not read as they are, also where nothing was found: one of them can declare
+    /// another override of it, or another type that conforms to it.
+    private static func namingUnread(
+        _ response: Response, mentioning usr: String, querier: IndexQuerier, request: Request
+    ) -> Response {
+        let name = querier.name(ofUSR: usr)
+        var named = naming(stale: querier, response)
+        if let name, case let changed = changedFiles(mentioning: name, querier: querier, request: request), !changed.isEmpty {
+            named.changedMentioning = changed
+            named.uncoveredName = RenamePlanner.baseName(of: name)
+        }
+        return covering(named, querier: querier, request: request, name: name)
     }
 
     /// The project's files that changed after the index last read them and mention

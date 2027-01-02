@@ -5,7 +5,7 @@ import Testing
 /// SwiftPM builds a dependency from source and indexes it, and a build plugin
 /// writes sources that are indexed too. Neither is the project's to rename: a
 /// checkout is fetched again, and an output written again.
-@Suite("plan_rename outside the project's own sources")
+@Suite("outside the project's own sources")
 struct OutsideProjectTests {
     private static func write(_ files: [String: String], to root: URL) throws {
         for (path, text) in files {
@@ -66,6 +66,8 @@ struct OutsideProjectTests {
             final class Window: Screen { override func show() {}; func own() { show() } }
             func kept() -> Int { 1 }
             func uses(_ renderer: any Renderer) { renderer.draw(at: kept()); _ = Made().own }
+            protocol Tracked {}
+            extension Screen: Tracked {}
 
             """
         ], to: app)
@@ -87,6 +89,14 @@ struct OutsideProjectTests {
             #expect(["sdk_symbol_rename", "overrides_symbol_outside_project"].contains(plan.refusal?.reason))
             #expect(plan.ranges.isEmpty)
         }
+    }
+
+    @Test("a conformance the project writes for a dependency's type is shown where it is written")
+    func conformanceOfADependencysType() async throws {
+        let querier = try await IndexQuerier.open(storePath: Self.store.get())
+        let usr = try #require(querier.findSymbol(symbolName: "Tracked").first?.usr)
+        let found = querier.findConformances(usr: usr).map { "\($0.symbolName) \(($0.path as NSString).lastPathComponent):\($0.line)" }
+        #expect(found == ["Screen App.swift:7"])
     }
 
     @Test("what a build plugin writes is refused, and a use in it is red")

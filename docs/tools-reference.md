@@ -162,28 +162,34 @@ The symbol itself overrides or implements 1:
 A symbol the project does not declare shows `not declared in the project (the
 SDK's, or a dependency's)` in place of the path.
 
+Files that mention the name and that changed after the index last read them, or
+that the index has no unit for, are named, also when nothing is found.
+
 ---
 
 ## `find_conformances`
 
-Given a Swift protocol's USR, find the types that conform to it, through the
-requirements they implement. A protocol with no requirements has none found.
+Given a protocol's USR, find the types declared to conform to it, or to a
+protocol that refines it (`protocol R: P`, or `where Self: P`): in their own
+declaration, in an extension, through a type alias or by a macro. A subclass that only inherits the conformance is left
+out, and so are the SDK's types.
 
 **Input**
 - `usr: string` (required) — USR of the protocol.
+- `maxResults: int` (default 100; the schema declares 1 to 500) — cap on
+  the types listed. A longer answer says how many there are.
 
-**Output** — each at the conforming type's definition. Example:
+**Output** — each at the conforming type's definition, or where the
+conformance is written for a type the project does not define
+(`extension Array: P`, or an extension of a dependency's type). Example:
 ```text
 Found 1 conformance(s):
 
   UserService  at /Users/me/MyApp/Sources/UserService.swift:3
 ```
 
-**Note.** Swift's index does not record a direct class→protocol
-relation — conformance is stored as per-method `.overrideOf` relations
-on each witness. The tool traverses that correctly, but it means
-conformances added via an extension will appear anchored at the
-extended type's *original* definition, not the extension.
+Files that mention the protocol and that changed after the index last read them,
+or that the index has no unit for, are named, also when no type is found.
 
 ---
 
