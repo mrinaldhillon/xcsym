@@ -9,12 +9,14 @@ on-disk SourceKit index.
 A [Claude Code](https://claude.com/claude-code) plugin that lets Claude
 query Xcode's existing symbol index instead of falling back to `grep`.
 References, overrides, conformances, and refactor impact analysis on
-Swift/ObjC code hit the same `indexstore-db` library SourceKit-LSP uses —
-USR-authoritative, sub-millisecond warm, no re-indexing.
+Swift/ObjC code go through `indexstore-db`, the library SourceKit-LSP uses,
+and symbols are identified by USR.
 
-It reads the index Xcode already writes to DerivedData during build. No
-daemon, no second copy of your source, no builds on your behalf. It warns
-when the index is stale rather than acting.
+It reads the index Xcode writes to DerivedData, local packages' own index
+stores, and [an index that a language server keeps](docs/how-it-works.md#an-index-that-a-language-server-keeps)
+(the swift-language-server plugin's). It starts no daemon, keeps no second
+copy of your source, and runs no builds on your behalf. It warns when the
+index is stale rather than acting.
 
 ## Where it comes from
 
@@ -35,7 +37,10 @@ it. Anyone is welcome to use it as it is.
   read from the index it writes for the iOS 27.3 and macOS 27.3 SDKs; older
   Xcode versions are not supported.
 - [Claude Code](https://claude.com/claude-code).
-- An Xcode project (`.xcodeproj` / `.xcworkspace`) built at least once.
+- An Xcode project (`.xcodeproj` / `.xcworkspace`), or a package, with an
+  index: Xcode writes one while the project is open there and on a build, and a
+  [language server can keep one](docs/how-it-works.md#an-index-that-a-language-server-keeps)
+  where Xcode has none.
 
 ## Install
 
@@ -58,8 +63,8 @@ This confirms the binary is ready, locates your Xcode project, and — with
 your confirmation — runs `xcodebuild` per scheme so the index is populated.
 Skip it if you build in Xcode yourself.
 
-Verify with `/plugin` and `/xcsym:status`. If anything looks off, run
-`./bin/xcsym-doctor`.
+Verify with `/plugin` and `/xcsym:status`. If anything looks off, see
+[Troubleshooting](#troubleshooting).
 
 <details>
 <summary>Install from a local clone</summary>
@@ -95,20 +100,19 @@ The skill triggers automatically based on what you ask — no special syntax.
 
 ```
 You: Find all callers of fetchUser.
-Claude: [mcp__xcsym__find_symbol → mcp__xcsym__find_references]
-        (or mcp__plugin_xcsym_xcsym__* under a plugin install)
-        → 6 call sites across 4 files. Reads ±10 lines around each.
-        Returns a focused summary instead of 8 full-file reads.
+Claude: [mcp__plugin_xcsym_xcsym__find_symbol
+         → mcp__plugin_xcsym_xcsym__find_references]
+        → 6 call sites across 4 files. Reads the lines around each.
 ```
 
-`/xcsym:status` checks index freshness and reports which files have been
-edited since the last build.
+`/xcsym:status` checks index freshness and reports which files changed since
+the index last read them.
 
 ### Tips
 
-- **Build first.** The index only updates when you build. After a large
-  edit, rebuild in Xcode (or via `/xcsym:setup`) before asking for
-  references — stale results are annotated, not silently wrong.
+- **Keep the index current.** Answers name the files that changed after the
+  index last read them; [how it works](docs/how-it-works.md#freshness) says
+  what brings it up to date.
 - **Lead with the symbol.** "Where is `X` used" beats "find usages of the
   thing that fetches users" — name lookups disambiguate, USR lookups are
   authoritative.
@@ -117,8 +121,7 @@ edited since the last build.
 
 ## MCP tools
 
-Exposed under `mcp__xcsym__*` (project-level `.mcp.json` install) or
-`mcp__plugin_xcsym_xcsym__*` (plugin/marketplace install — pattern
+Exposed under `mcp__plugin_xcsym_xcsym__*` (pattern
 `mcp__plugin_<plugin>_<server>__`). Signatures and examples in
 [docs/tools-reference.md](docs/tools-reference.md),
 and the Swift patterns `plan_rename` is tested on in
@@ -130,10 +133,10 @@ and the Swift patterns `plan_rename` is tested on in
 | `find_references` | Occurrences with file, line, column, role: by `usr` for one symbol, or by name grouped by symbol. |
 | `find_definition` | The canonical definition site. |
 | `find_overrides` | Every override or implementation of a method, at every level, and what it overrides itself. |
-| `find_conformances` | All types conforming to a protocol. |
+| `find_conformances` | Types conforming to a protocol, found through its requirements. |
 | `blast_radius` | Minimal set of files affected by editing a file. |
-| `status` | Index freshness, DerivedData path, last-build timestamp. |
-| `plan_rename` | Semantic rename plan tiered by confidence — see [docs/tools-reference.md](docs/tools-reference.md#tiers) for tier definitions, or [docs/coverage.md](docs/coverage.md) for what each pinned fixture surfaces. |
+| `status` | The index stores read, when last written, the files changed since, and the Swift files with no index. |
+| `plan_rename` | Semantic rename plan tiered by confidence — see [docs/tools-reference.md](docs/tools-reference.md#tiers) for tier definitions. |
 
 ## Skill & hooks
 
@@ -144,9 +147,11 @@ and the Swift patterns `plan_rename` is tested on in
 
 ## Troubleshooting
 
-Run `./bin/xcsym-doctor` — it checks Xcode, `libIndexStore`, the cached
-binary, and index freshness line-by-line with remediation hints. Full
-catalogue in [docs/troubleshooting.md](docs/troubleshooting.md).
+Run `xcsym-doctor`: Claude Code puts the plugin's `bin/` on its shell's PATH,
+so ask Claude to run it, or run `./bin/xcsym-doctor` in a checkout. It checks
+the platform, Xcode, `libIndexStore`, `swiftc`, the binary and the freshness of
+Xcode's index. Symptoms, fixes and what the doctor does not see are in
+[docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Development
 
@@ -161,9 +166,9 @@ make help           # list all dev targets
 ```
 
 `make test` runs the external-fixture coverage suites (TCA, swift-log), which
-need those repos checked out under `tests/fixtures/`. On a fresh clone they
-aren't present and the suites **fail by design** — a silent skip would register
-as a passing test with zero assertions. Either run `make test_ci`
+need those repos checked out under `~/Library/Caches/xcsym/`. Where they are
+absent the suites **fail by design** — a silent skip would register as a
+passing test with zero assertions. Either run `make test_ci`
 (sets `XCSYM_ALLOW_FIXTURE_SKIP=1` and skips them), run `make ci`, which
 fetches them at their pinned SHAs, or
 fetch the fixtures first: `scripts/fetch-fixture.sh tca` and
@@ -178,7 +183,7 @@ xcsym/
 ├── skills/swift-symbols/          # how to read the index, and what it leaves out
 ├── commands/                      # /xcsym:setup, /xcsym:status
 ├── hooks/                         # session-start.sh, pre-grep.sh
-├── scripts/                       # dev-only: build.sh, fixtures, benchmarks
+├── scripts/                       # developer scripts: build, fixtures, release
 └── Makefile                       # dev task runner (build, test, lint, format)
 ```
 
@@ -186,26 +191,6 @@ PRs welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md). Please open an
 issue to discuss architectural changes first.
 
 ---
-
-## Why it's faster than grep
-
-Claude's default answer to "where is `UserService` used?" is `ripgrep` —
-40 noisy textual matches, 8 full files read to disambiguate. Expensive in
-tokens, imprecise in results. Xcode already solved this: every build
-writes a full semantic index to DerivedData, and Apple's
-[`indexstore-db`](https://github.com/swiftlang/indexstore-db) queries it.
-This plugin wraps those queries behind MCP tools so Claude reads only the
-lines that matter.
-
-- **~200× faster than `grep -rn`** on the same source tree, sub-millisecond
-  on warm queries.
-- **Semantic, not textual** — finds protocol witnesses, extensions, `@objc`
-  bridging, and module-scoped name collisions that `grep` can't.
-- **Up to 70% fewer files read** to answer a reference query.
-
-Full numbers and methodology in [docs/benchmarks.md](docs/benchmarks.md);
-the mental model (freshness, DerivedData resolution, USR-first lookups) in
-[docs/how-it-works.md](docs/how-it-works.md).
 
 ## Architecture
 
@@ -217,19 +202,21 @@ xcsym plugin
 ├── Hooks           — freshness warnings + name the tool when a search looks for a symbol
 ├── Slash commands  — /xcsym:setup, /xcsym:status
 └── Swift binary    — MCP server, queries IndexStoreDB
-    ↓ (reads LMDB)
-DerivedData/Index.noindex/DataStore
-    ↑ (writes during build)
-Xcode
+    ↓ (reads)
+Index stores: Xcode's (DerivedData), local packages' (.build), a kept one
+    ↑ (written by)
+Xcode, SwiftPM and language servers
 ```
 
 One native Swift binary, speaking MCP directly via Anthropic's
 [Swift SDK](https://github.com/modelcontextprotocol/swift-sdk). No Node
-runtime, no intermediate process.
+runtime, no intermediate process. The mental model (which index answers,
+freshness, DerivedData resolution, USR-first lookups) is in
+[docs/how-it-works.md](docs/how-it-works.md).
 
 ## Complementary tools
 
-This plugin focuses on **semantic queries** over Xcode's on-disk index.
+This plugin focuses on **semantic queries** over an index on disk.
 It is not a language server and does not build, test, or run your
 project. Pair it with:
 
@@ -243,39 +230,19 @@ the agent loop. They don't overlap.
 | | `swift-lsp` | `xcsym` |
 |---|---|---|
 | Backend | SourceKit-LSP server | `indexstore-db` reader |
-| Source of truth | live Swift source | Xcode build-time index |
-| Requires Xcode build? | No | Yes (once) |
+| Source of truth | live Swift source | index stores on disk |
+| Requires Xcode build? | No | No where a language server keeps the index; else one Xcode wrote |
 | Diagnostics & completion | Yes | No |
 | Hover / jump-to-definition | Yes | Definition only |
-| Agent-callable MCP tools | No (editor-UI only) | 7 tools |
+| Agent-callable MCP tools | No (editor-UI only) | 8 tools |
 | Overrides / conformances / blast-radius | Not first-class | Yes |
-| Works on Linux / SwiftPM-only | Yes | No (DerivedData-specific) |
-| Warm query latency | LSP round-trip | sub-millisecond |
-| Freshness model | always live | hook-warned when stale |
+| Works on Linux | Yes | No (macOS only) |
+| Freshness model | always live | answers name stale files |
 
 ### Build & test orchestration
 
 - Apple's [`mcpbridge`](https://developer.apple.com/documentation/xcode) (ships with Xcode 26.3+) for build, test, preview, docs.
 - [`XcodeBuildMCP`](https://github.com/cameroncooke/XcodeBuildMCP) for older Xcode versions.
-
-## Other Swift symbol tools
-
-Where `xcsym` sits relative to the closest neighbours:
-
-| | `xcsym` | [`block/xcode-index-mcp`](https://github.com/block/xcode-index-mcp) | [SwiftLens](https://github.com/swiftlens/swiftlens) |
-|---|---|---|---|
-| Backend | `indexstore-db` (direct) | `indexstore-db` (direct) | SourceKit-LSP |
-| Packaging | Claude Code plugin (skill + hooks) | Raw MCP server | Raw MCP server |
-| Runtime | Native Swift binary | Python (`uv`) + Swift service | Python 3.10+ |
-| MCP tools | 7 (find_symbol, find_references, find_definition, find_overrides, find_conformances, blast_radius, status) | 4 (load_index, symbol_occurrences, get_occurrences, search_pattern) | 15 (single-file analysis + cross-file refs/defs) |
-| Overrides / conformances | Yes | No | No |
-| Blast-radius analysis | Yes | No | No |
-| Freshness warnings | Hook-driven, per-session | None | None |
-| Status (Apr 2026) | Active | Active (~55⭐) | **Archived 2026-03-10** |
-
-`block/xcode-index-mcp` is the closest prior art — same backend, narrower
-tool surface, no plugin packaging. SwiftLens covered the same niche from
-the SourceKit-LSP angle but [was archived in March 2026](https://github.com/swiftlens/swiftlens).
 
 ## Prior art
 
@@ -287,8 +254,8 @@ the SourceKit-LSP angle but [was archived in March 2026](https://github.com/swif
 
 Runs entirely on your local machine. No telemetry, no analytics, no
 tracking. The only network request is to GitHub to download the prebuilt
-binary on first run. All queries run locally against Xcode's on-disk
-index.
+binary on first run. All queries run locally against index stores on
+your disk.
 
 ## License
 

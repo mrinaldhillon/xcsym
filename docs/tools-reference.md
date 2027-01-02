@@ -1,8 +1,6 @@
 # Tools reference
 
-Every tool lives under the `mcp__xcsym__*` MCP namespace for a
-project-level `.mcp.json` install, or `mcp__plugin_xcsym_xcsym__*` for a
-plugin/marketplace install. You won't
+Every tool lives under the `mcp__plugin_xcsym_xcsym__*` MCP namespace. You won't
 usually call them by name — Claude picks them from
 natural-language questions — but this page documents the surface for
 anyone building automations, writing their own skills, or debugging.
@@ -17,8 +15,8 @@ or a project. What they write is cache: the server's own database.
 
 ## Locating the index
 
-Every tool needs to find the `Index.noindex/DataStore` directory
-somehow. Three ways to tell it which:
+Every tool needs to find an index store, by default Xcode's
+`Index.noindex/DataStore` directory. Three ways to tell it which:
 
 - `projectPath: string` — absolute path to a `.xcodeproj` or
   `.xcworkspace`, or to the directory containing one (a workspace is
@@ -32,7 +30,14 @@ somehow. Three ways to tell it which:
   projectPath: …/App.xcodeproj"), or lists them when there are several, for
   the next call to pass.
 
+Beside Xcode's store, local packages' own stores and
+[an index that a language server keeps](how-it-works.md#an-index-that-a-language-server-keeps) are
+read; where Xcode has none, the kept one answers alone.
+
 Use `status` first if you don't know the path.
+
+Every answer is plain text, except `plan_rename`'s JSON plan. The outputs below
+are examples with made-up names.
 
 ---
 
@@ -51,16 +56,14 @@ methods with the same base name on different types).
   SDK, by any name; `find_references` answers their uses by a full name. With
   labels (`fetchUser(id:)`), it matches only what has those labels.
 
-**Output** — array of:
-```json
-{
-  "usr": "s:9MyApp11UserServiceC",
-  "name": "UserService",
-  "kind": "class",
-  "language": "swift",
-  "definitionPath": "/Users/me/MyApp/Sources/UserService.swift",
-  "definitionLine": 3
-}
+**Output** — example:
+```text
+Found 1 symbol(s) named 'UserService':
+
+  Name: UserService
+  USR:  s:9MyApp11UserServiceC
+  Kind: class  Language: swift
+  Defined at: /Users/me/MyApp/Sources/UserService.swift:3
 ```
 
 The `usr` is the input for every other tool in this list. Symbols named
@@ -94,26 +97,24 @@ not.
 - `usr: string` — one symbol, from `find_symbol`. Takes precedence.
 - `symbolName: string` — same shape as `find_symbol`. One of the two is
   required.
-- `maxResults: int` (default 100, max 500) — cap on returned
-  occurrences. For very common symbols, raise only if you genuinely
+- `maxResults: int` (default 100; the schema declares 1 to 500) — cap on
+  returned occurrences. For very common symbols, raise only if you genuinely
   need the full picture.
 
-**Output** — array of:
-```json
-{
-  "usr": "s:9MyApp11UserServiceC9fetchUser2idSSSgSS_tF",
-  "symbolName": "fetchUser(id:)",
-  "path": "/Users/me/MyApp/Sources/AppDelegate.swift",
-  "line": 9,
-  "column": 22,
-  "roles": ["reference", "call"]
-}
+**Output** — example:
+```text
+Found 2 reference(s) for 'fetchUser(id:)':
+
+  /Users/me/MyApp/Sources/AppDelegate.swift:9:22  [reference, call]
+  /Users/me/MyApp/Sources/UserService.swift:14:10  [definition]
 ```
 
-Results are deduplicated by `(path, line, column)` and sorted by
-`path`, then `line`, then `column`. For one symbol, a note lists the places
-in files the index has read where the source has the name and the index no
-symbol of it: uses the compiler left out, or another symbol of that name.
+Rows are deduplicated by `(path, line, column)` and sorted by `path`, then
+`line`, then `column`; the rows of symbols named exactly as asked come before
+the others, and several symbols are grouped by symbol. For one symbol, a note
+lists the places in files the index has read where the source has the name and
+the index no symbol of it: uses the compiler left out, or another symbol of
+that name.
 
 ---
 
@@ -125,8 +126,13 @@ to a declaration if no non-system definition exists.
 **Input**
 - `usr: string` (required) — from `find_symbol` or `find_references`.
 
-**Output** — one occurrence (same shape as `find_references` entries)
-or `null` if not found.
+**Output** — example:
+```text
+fetchUser(id:) defined at:
+  /Users/me/MyApp/Sources/UserService.swift:14:10
+```
+
+Without one: `No definition found for USR '…'.`
 
 ---
 
@@ -142,19 +148,36 @@ declare. They all change together in a rename or a signature change.
 **Input**
 - `usr: string` (required) — USR of the method or property.
 
-**Output** — array of occurrences (same shape as `find_references`).
+**Output** — example:
+```text
+Found 1 override(s) or implementation(s), at every level:
+
+  /Users/me/MyApp/Sources/CachedUserService.swift:8  (fetchUser(id:))  s:…
+
+The symbol itself overrides or implements 1:
+
+  /Users/me/MyApp/Sources/UserFetching.swift:4  (fetchUser(id:))  s:…
+```
+
+A symbol the project does not declare shows `not declared in the project (the
+SDK's, or a dependency's)` in place of the path.
 
 ---
 
 ## `find_conformances`
 
-Given a Swift protocol's USR, find all types that conform to it.
+Given a Swift protocol's USR, find the types that conform to it, through the
+requirements they implement. A protocol with no requirements has none found.
 
 **Input**
 - `usr: string` (required) — USR of the protocol.
 
-**Output** — array of occurrences, each at the conforming type's
-definition site.
+**Output** — each at the conforming type's definition. Example:
+```text
+Found 1 conformance(s):
+
+  UserService  at /Users/me/MyApp/Sources/UserService.swift:3
+```
 
 **Note.** Swift's index does not record a direct class→protocol
 relation — conformance is stored as per-method `.overrideOf` relations
@@ -183,17 +206,28 @@ which files to re-read.
 - `filePath: string` (required) — absolute path to the Swift/ObjC
   source file.
 
-**Output**
-```json
-{
-  "affectedFiles": ["/.../AppDelegate.swift", "/.../CanaryTests.swift"],
-  "directDependents": ["/.../AppDelegate.swift", "/.../CanaryTests.swift"],
-  "coveringTests": ["/.../CanaryTests.swift"]
-}
+**Output** — example:
+```text
+Blast radius for 'UserService.swift': 3 affected file(s)
+
+Direct dependents:
+  /Users/me/MyApp/Sources/AppDelegate.swift
+  /Users/me/MyApp/Tests/UserServiceTests.swift
+
+Covering tests:
+  /Users/me/MyApp/Tests/UserServiceTests.swift
+
+Transitive dependents (1):
+  /Users/me/MyApp/Sources/Launcher.swift
 ```
 
-Note that `affectedFiles` ⊇ `directDependents` and
-`coveringTests` ⊆ `affectedFiles`.
+Covering tests are among the affected files. Transitive dependents are those
+that are neither direct dependents nor tests; the first 20 are listed.
+
+The answer differs for a path with no file, a file with no index unit and a
+file with no dependents that changed after the index last read it: their
+dependents are unknown, not absent. A file in another checkout or folder than
+the indexed project gets a warning first.
 
 ---
 
@@ -205,45 +239,36 @@ when you suspect the index is stale.
 **Input** — only the location fields (`projectPath` or
 `indexStorePath`).
 
-**Output**
-```json
-{
-  "indexStorePath": "/Users/.../DerivedData/MyApp-.../Index.noindex/DataStore",
-  "indexMtime": "2026-04-19T09:22:31Z",
-  "staleFileCount": 0,
-  "staleFiles": [],
-  "summary": "Index store found at … (last modified 2026-04-19T09:22:31Z).",
-  "projectRoot": "/Users/me/MyApp",
-  "additionalStores": ["/Users/me/MyApp/Packages/Core/.build/index-build/arm64-apple-macosx/debug/index/store"],
-  "uncoveredFiles": ["Packages/Core/Tests/CoreTests/AuthTests.swift"],
-  "staleRebuiltByPackage": [],
-  "otherPlatformFiles": ["Packages/Core/Sources/Core/Probes.swift"]
-}
+**Output** — example:
+```text
+Index store: /Users/me/Library/Developer/Xcode/DerivedData/MyApp-abc/Index.noindex/DataStore
+Last updated: 2026-04-19T09:22:31Z
+Also read: /Users/me/MyApp/Packages/Core/.build/index-build/arm64-apple-macosx/debug/index/store (last updated 2026-04-19T09:20:02Z)
+
+No indexed source file has changed since the index last read it.
+
+Swift files with no index unit (1); answers cannot include uses in them:
+  Packages/Core/Tests/CoreTests (1)
+They are outside every target Xcode builds, or not indexed yet (new files); a word search finds uses there.
 ```
 
-`staleFiles` lists every indexed source file that changed after the newest
-unit that answers for it (decided per file from the index's own unit dates),
-and `staleFileCount` counts them. `additionalStores` lists the local
-packages' own index stores read beside Xcode's (found under each
-`Package.swift` folder's `.build` when a project root is known); their test
-targets are indexed there. `uncoveredFiles` lists the Swift files
-under `projectRoot` that have no index unit, relative to it: files outside
-every target Xcode builds, or not indexed yet (a new file). Answers cannot
-include uses in them. The project root comes from `projectPath`, else from
-the DerivedData folder's `WorkspacePath`; when neither is known the list is
-not computed.
+A [kept index](how-it-works.md#an-index-that-a-language-server-keeps)'s line ends in `kept up
+to date by a language server` or `no language server keeps it now`.
+
+The stale files are those that changed after the newest unit that answers for
+them: their count, and the first 20. Those only a local package's own index
+holds are marked `(package's own index)`. `Also read:` names the other stores
+read beside the first. The files with no unit are counted by folder; the
+project root comes from `projectPath`, else from the DerivedData folder's
+`WorkspacePath`, and without either they are not checked.
 
 Every answer whose name also appears in such a file says so, naming the
 files; `blast_radius` says its dependents and covering tests may be missing
 when any exist.
 
-`staleRebuiltByPackage` lists the stale files only a local package's own
-index holds: a language server, or `swift build --build-tests` in the package,
-re-indexes them, not Xcode. The text marks
-them `(package's own index)`. `otherPlatformFiles` lists the files whose
-code for another platform, under `#if`, the index has not read since they
-changed (see [how-it-works.md](how-it-works.md#code-for-another-platform));
-answers whose name appears in one name it too.
+Files whose [code for another platform](how-it-works.md#code-for-another-platform)
+the index has not read since they changed are listed too, the first 20;
+answers whose name appears in one name it.
 
 ---
 
@@ -295,16 +320,21 @@ are read for uses the index does not hold.
     "yellow_disagreement": 1,
     "red_stale": 0
   },
-  "refusal": null,
   "warnings": [],
   "truncated": false
 }
 ```
 
-`ranges` is capped by the `maxRanges` argument (default 500, max 5000).
-When capped, `truncated` is `true` and `summary` still reflects the
-full counts — re-invoke with a larger `maxRanges` to page through the
+`refusal` is present only when there is no plan.
+
+`ranges` is capped by the `maxRanges` argument (default 500; the schema
+declares 1 to 5000). When capped, `truncated` is `true` and `summary` still
+reflects the full counts — re-invoke with a larger `maxRanges` to see the
 rest.
+
+After the code fence, text notes can follow: the truncation, a name that is
+also stored data, a new name already in use, stale files, and files where uses
+may be missing.
 
 ### Column encoding
 
@@ -388,8 +418,6 @@ was classified. Known codes:
   whose name Swift leaves out of its cases' names: renaming it renames those.
 - `range_end_computed_unverified` — identifier byte length could
   not be verified (operators, subscripts, labels).
-- `sdk_symbol`, `synthesized_symbol`, `file_newer_than_unit` — additional
-  downgrade annotations.
 
 ### Warnings
 
@@ -411,7 +439,9 @@ was classified. Known codes:
 | Variable                      | Effect                                                                 |
 | ----------------------------- | ---------------------------------------------------------------------- |
 | `XCSYM_DISABLE_PLAN_RENAME` | Set to `1` to make `plan_rename` refuse every request (kill switch).   |
-| `IOS_LSP_HOME`                | Where to look for an index that a language server keeps ([how it works](how-it-works.md)), instead of `~/Library/Application Support/ios-dev-tools/lsp`; an absolute path. |
+| `XCSYM_BINARY`                | An executable for the launcher to start in place of its own.           |
+| `XCSYM_DB_DIR`                | Where the [lookup databases](how-it-works.md#the-lookup-database) go.  |
+| `IOS_LSP_HOME`                | Where to look for an index that a language server keeps ([how it works](how-it-works.md#an-index-that-a-language-server-keeps)), instead of `~/Library/Application Support/ios-dev-tools/lsp`; an absolute path. |
 | `CLAUDE_PROJECT_DIR`          | The project the session-start hook checks and the server opens at launch; overrides CWD. For an agent in a git worktree of the same repository, the hook checks the worktree. |
 
 ---
@@ -421,8 +451,11 @@ was classified. Known codes:
 Every tool returns a plain text error in the MCP response when
 something goes wrong. Common cases:
 
-- `No DerivedData folder for '<Project>' under …` — you haven't built
+- `No DerivedData folder found for '<Project>' under …` — you haven't built
   the project in Xcode. Build it first.
+- `Found DerivedData for this project name, but every candidate belongs to a
+  different workspace than …` — build this checkout in Xcode, or pass
+  `indexStorePath`.
 - `Either 'projectPath' or 'indexStorePath' must be provided.` —
   neither argument was passed.
 - `DerivedData folder '…' exists but has no Index.noindex/DataStore` —

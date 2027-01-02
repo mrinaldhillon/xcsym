@@ -6,9 +6,8 @@ symbol names.
 
 ## The index is not the plugin
 
-Every time you build a project in Xcode, SourceKit (Apple's compiler
-infrastructure) writes a full semantic index of your project to disk
-under:
+Xcode writes a full semantic index of your project to disk, while the project
+is open and on a build, under:
 
 ```
 ~/Library/Developer/Xcode/DerivedData/<Project>-<hash>/Index.noindex/DataStore/
@@ -19,14 +18,13 @@ a string literal. It understands Swift-specific semantics that textual
 tools can't — protocol witnesses, extensions, `@objc` bridging,
 overrides, conformances.
 
-`xcsym` does not build anything and does not maintain its own
-index. It **reads** Xcode's index using Apple's official
-[`indexstore-db`](https://github.com/swiftlang/indexstore-db) library —
-the same library SourceKit-LSP uses.
-
-The upside: queries are sub-millisecond after the first one in a session
-and match exactly what Xcode knows. The downside: if you haven't built
-the project recently, the index is stale.
+`xcsym` does not build anything and makes no index of its own. It **reads**
+indexes others write, using Apple's
+[`indexstore-db`](https://github.com/swiftlang/indexstore-db) library, the
+same library SourceKit-LSP uses: Xcode's, [local packages' own
+stores](#what-the-index-does-not-cover), and [one that a language server
+keeps](#an-index-that-a-language-server-keeps). Where an index is behind the
+source, the answer says so (see [Freshness](#freshness)).
 
 ## Which units answer
 
@@ -58,7 +56,9 @@ a build, in the app or with `xcodebuild` (which writes the same store,
 following the same DerivedData location). A local package's own index is
 re-indexed by `swift build --build-tests` in the package, or by a language
 server (sourcekit-lsp): when it starts, and while it runs, for each file its
-client tells it has changed. Until then, the
+client tells it has changed. A [kept
+index](#an-index-that-a-language-server-keeps) is brought up to date by its
+language server. Until then, the
 index holds a file's older lines. `xcsym` never builds; it says which
 files are behind, and what re-indexes each.
 
@@ -84,7 +84,7 @@ newer unit, with nothing to reset between sessions.
   its index". `status` marks
   those files `(package's own index)`.
 
-- `status` lists every stale file the index answers for.
+- `status` counts the stale files the index answers for and lists the first 20.
 - `plan_rename` marks a range red when its file is stale
   (`file_newer_than_unit`) or when the old name no longer stands at its line
   and column (`name_not_at_range`). A row the compiler generated where the
@@ -93,7 +93,8 @@ newer unit, with nothing to reset between sessions.
   data is yellow at its declaration (`name_is_stored`).
 - One hook prints a cheap whole-project note at the start of a session
   (`SessionStart`) and of each subagent (`SubagentStart`): what the tools are
-  for, and how many Swift files are newer than the store's newest write.
+  for, and how many Swift files are newer than the newest write to Xcode's
+  index or the kept one.
 
 **Warn, never act.** The plugin does not trigger builds on your behalf.
 
@@ -101,11 +102,13 @@ newer unit, with nothing to reset between sessions.
 
 Each checkout is its own project to the index. A session answers from the
 index of the project it resolved (`CLAUDE_PROJECT_DIR`, or the `projectPath`
-passed): that checkout's DerivedData store and its local packages' stores.
+passed): that checkout's DerivedData store, its local packages' stores and its
+kept index.
 
 - A session started in a git worktree uses that worktree's own index once
-  Xcode (or sourcekit-lsp, for a package) has indexed it; until then it says
-  no index was found. It never borrows another checkout's index, because a
+  Xcode has one for it, or a [language server keeps
+  one](#an-index-that-a-language-server-keeps); until then it says no index was
+  found. It never borrows another checkout's index, because a
   DerivedData folder records the workspace it belongs to.
 - A session started at the clone's root answers about the root's files, its
   branch and lines, even while it edits a worktree, nested under the root or
@@ -126,10 +129,10 @@ its operating-system process ID, so two sessions' servers never write to one
 database. When a server shuts down (Claude Code closes its input, or it gets
 SIGINT or SIGTERM), it closes its databases and IndexStoreDB moves each to
 `saved`. The next server takes `saved` over and imports only the units that
-changed, instead of building it again from the whole store: on the audited
-project, a start went from about 5–7 s to 0.8 s. Folders of processes that
-are no longer running are removed by IndexStoreDB at the next open. Which
-units answer is decided anew by every process, so a saved database never
+changed, instead of building it again from the whole store. The server opens
+the session's project when it starts, when there is an index to open. Folders
+of processes that are no longer running are removed by IndexStoreDB at the next
+open. Which units answer is decided anew by every process, so a saved database never
 answers from a unit the current one did not choose.
 
 ## What the index does not cover
@@ -185,24 +188,28 @@ beside Xcode's, and applies the unit rule above across all of them: per
 source file and module, the units at least as new as the file answer
 whichever store holds them, so one store's older unit never answers beside
 another's current one. `status` names each store it read. Xcode and SwiftPM
-give the same symbol IDs (USRs) for the same module, so answers merge
-(measured on the audited project: 9,463 of 9,473 symbols agree; the rest are
-code that changed between the two builds).
+give the same symbol IDs (USRs) for the same module, so answers merge.
 
-**An index that a language server keeps is read too.** The
+## An index that a language server keeps
+
+The
 [swift-language-server](https://github.com/mrinaldhillon/ios-dev-tools/blob/main/docs/swift-language-server.md)
 plugin can keep an index of an Xcode project up to date, app targets included,
 whether or not Xcode is open. `xcsym` finds it by the project's folder, through
 the `state.json` in `~/Library/Application Support/ios-dev-tools/lsp/` (or
 `IOS_LSP_HOME`), and only reads: it starts no program and writes nothing there.
+Where the folder holds several `.xcodeproj` bundles, `projectPath` must name
+the kept one.
 
-- It is one more store under the unit rule above. Of a file's numbered entries
-  there (`Old.o`, `Old~1.o`) only the one written last counts: the others can hold
-  old text and still be newer than the file.
-- Where Xcode has no index of the project, as in a new worktree, it answers alone.
-- While the language server runs, an answer waits for the files it still has to
-  read, 3 seconds at most: usually some 0.2 to 0.4 after an edit. A file not read
-  by then is named as changed, and not waited for again until it changes.
+- It is one more store under the [unit rule](#which-units-answer). Of a file's
+  numbered entries there (`Old.o`, `Old~1.o`) only the one written last counts:
+  the others can hold old text and still be newer than the file.
+- Where Xcode has no index of the project, as in a new worktree, it answers
+  alone, given `projectPath`.
+- While the language server runs, a file it still has to read counts as stale,
+  and an answer other than `status` waits for such files, 3 seconds at most. A
+  file not read by then is named as changed, and not waited for again until it
+  changes. The note on a stale file it holds names Xcode, as for Xcode's own.
 - `status` names it, and says whether a language server keeps it now.
 
 ## DerivedData resolution
@@ -226,6 +233,9 @@ Finding the right `Index.noindex/DataStore` from a project path:
    If every folder belongs to another checkout, nothing is returned
    rather than another checkout's index.
 5. Among the remaining folders, pick the most recently modified.
+6. If this yields no index store and `projectPath` was passed, use the
+   [kept index](#an-index-that-a-language-server-keeps) of the project's folder,
+   when there is one.
 
 ## USR-first lookups
 
@@ -245,36 +255,18 @@ find_overrides(usr: "s:...")
 find_conformances(usr: "s:...")
 ```
 
-The tools' descriptions and the skill ask Claude for this two-step: `find_symbol` first for
+The server's instructions and `find_symbol`'s description ask Claude for this
+two-step: `find_symbol` first for
 disambiguation (if more than one `UserService` exists), then the
 USR-based tool. This matters because name-based lookups can be
 ambiguous — two unrelated modules might both define `User`. USR-based
 lookups can't.
 
-## Why `grep` loses
-
-The pitch in the README shows numbers ("up to 70% fewer files to
-read"). The mechanism behind those numbers:
-
-- **`grep` returns textual matches.** "User" matches `UserService`,
-  `CurrentUser`, `userID`, `"user"` in a string literal, `// user`
-  in a comment, and `User` in a completely unrelated module. You
-  then have to read each file to figure out which hits are real.
-- **`xcsym` returns symbol occurrences.** Each result is a
-  `(file, line, column, role, USR)` tuple, where `role` tells you
-  whether this is a definition, call, read, write, or override.
-  Claude reads ±10 lines around each occurrence, not the whole file.
-
-The plugin's hot path is sub-millisecond because `indexstore-db` keeps
-the index memory-mapped after the first read. The first query in a
-session pays a ~1–5 s warm-up to open the store; every subsequent query
-is essentially free.
-
 ## What the index does NOT have
 
-- **Live edits** — SourceKit writes the index during build. Edits you
-  haven't built yet are invisible. (That's why the freshness hooks
-  exist.)
+- **Edits not indexed yet** — until Xcode, a package build or a language
+  server has read a changed file, the index holds its older lines (see
+  [Freshness](#freshness)).
 - **SwiftPM packages you haven't built from their own root** — if your
   project is a workspace that references a package, make sure you've
   built *the workspace scheme* so the package's sources get indexed
@@ -294,4 +286,4 @@ is essentially free.
   [the Swift symbol graph](https://www.swift.org/documentation/articles/symbol-graph.html)
   — the conceptual foundation for how SourceKit models symbols.
 - [Tools reference](tools-reference.md) — what each MCP tool does,
-  signature, and example responses.
+  parameters, and example answers.

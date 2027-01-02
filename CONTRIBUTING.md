@@ -8,8 +8,10 @@ basics for getting your changes merged.
 - A Mac with Apple silicon on macOS 27.3+, with Xcode 27.3+ (Swift 6.4)
   selected. Older toolchains and Intel Macs are not supported.
 - [Claude Code](https://claude.com/claude-code) for end-to-end testing
-- Optional: [SwiftFormat](https://github.com/nicklockwood/SwiftFormat)
-  (`brew install swiftformat`) — `make ci` enforces it
+- [SwiftLint](https://github.com/realm/SwiftLint) and
+  [SwiftFormat](https://github.com/nicklockwood/SwiftFormat)
+  (`brew install swiftlint swiftformat`) — `make lint`, `make format` and
+  `make ci` need them
 
 ## Getting started
 
@@ -97,10 +99,9 @@ explains *why*, not *how*.
 ## Running tests
 
 ```sh
-cd service
-swift test --parallel           # all tests, fresh index per run
-swift test --filter StalenessTests
-swift test --filter 'IndexQuerier/findRefs'
+scripts/swift-test.sh --parallel                    # all tests
+scripts/swift-test.sh --filter StalenessTests
+scripts/swift-test.sh --filter IndexQuerierTests
 ```
 
 Tests run against a throwaway SwiftPM canary fixture under
@@ -130,12 +131,12 @@ checklist.
 
 2. **Dispatch.**
    Same file, in `Dispatcher.handle`. Add a `case` for your new
-   tool name that extracts arguments and calls a new
-   `handle<YourOp>` method on the processor.
+   tool name that extracts arguments, builds a `Request` with a new `op`
+   (`Models.swift`) and passes it to `processor.handle`.
 
 3. **Processor op.**
-   `service/Sources/xcsym/RequestProcessor.swift` — add a
-   `handle<YourOp>` async method. Resolve the index store via
+   `service/Sources/xcsym/RequestProcessor.swift` — add a `case` for the
+   `op` in `handle`, and a private `handle<YourOp>` async method. Resolve the index store via
    `DerivedDataLocator` (reuse, don't reimplement), load the cached
    `IndexQuerier` via the actor, call the query, and return a typed
    result.
@@ -154,7 +155,7 @@ checklist.
 
 6. **Document it.**
    Add an entry to `docs/tools-reference.md` and, if user-relevant,
-   mention it in the README's tool surface table.
+   mention it in the README's "MCP tools" table.
 
 Optional but usually expected:
 
@@ -193,7 +194,7 @@ force-push during review. PRs squash-merge on land.
 Issue and PR labels are managed via
 [`scripts/setup-labels.sh`](scripts/setup-labels.sh). Run it once to
 bootstrap (or re-apply) the area labels (`freshness`, `index`,
-`mcp-protocol`, `plugin`) on top of GitHub's defaults:
+`mcp-protocol`, `plugin`, `ci`, `dependencies`) on top of GitHub's defaults:
 
 ```sh
 ./scripts/setup-labels.sh
@@ -208,7 +209,8 @@ Releases are cut on a maintainer's Mac with `make release`
 
 1. It clones origin's `main` into a temporary directory, so the release sees
    only origin's tags and the binary is built from the released commit.
-2. It runs `scripts/ci.sh` there, external fixtures included.
+2. It runs `scripts/ci.sh` there, external fixtures included. `--skip-ci`
+   leaves this out, for a small fix whose own tests have run.
 3. It builds the arm64 release binary, strips the names of internal functions
    from it, signs it ad hoc, and checks that it starts and stops
    (`scripts/build-release-binary.sh`, which also runs on its own).

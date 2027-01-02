@@ -23,7 +23,12 @@ will be released before public details are published.
 
 `xcsym` is a local-only MCP plugin. It:
 
-- Reads Xcode's on-disk symbol index from your `DerivedData/` directory.
+- Reads index stores: Xcode's under `DerivedData/`, local packages' own under
+  their `.build/`, and one a language server keeps, found through
+  `~/Library/Application Support/ios-dev-tools/lsp/` (or `IOS_LSP_HOME`).
+- Reads the project's source files.
+- Writes its lookup databases to the per-user temporary folder (or
+  `XCSYM_DB_DIR`), and its hooks leave marks in `$TMPDIR`.
 - Downloads the release binary of its own version from GitHub on first use,
   starts it only if its SHA-256 is the one that version was released with
   (`launcher/xcsym.sha256`), and caches it under the plugin directory.
@@ -39,8 +44,8 @@ Reports of particular interest:
   (`launcher/run`) or hooks (`hooks/*.sh`).
 - Binary download integrity — the launcher starting another file than the
   one its version was released with.
-- Any way the plugin could be induced to read or write files outside
-  `DerivedData/`, the plugin directory, or `$TMPDIR`.
+- Any way the plugin could be induced to read or write files other than those
+  above and its own directory.
 - Prompt injection via index contents that would cause the MCP server to
   return attacker-controlled output.
 
