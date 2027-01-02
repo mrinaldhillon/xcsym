@@ -614,12 +614,26 @@ state24() {
     printf '{"format": %s, "project": "%s", "indexStorePath": "%s", "owed": {}}' "$1" "$2" "$kept24/index-store" > "$kept24/state.json"
 }
 state24 1 "$p24/Kept.xcodeproj"
+doctor24() {
+    doctor=$(HOME="$home24" PATH="$SHIM:$PATH" IOS_LSP_HOME="" bash "${SCRIPT_DIR}/../../bin/xcsym-doctor" --project "$p24/Kept.xcodeproj" 2>&1)
+}
 run_hook "$p24" "$home24"
 case "$output" in
     *"no Swift file is newer"*) ;;
     *) fail "case24: expected the kept index's last write to count, got: '$output'" ;;
 esac
+doctor24
+case "$doctor" in
+    *"$ds24"*"$kept24/index-store"*"No Swift files newer than the index."*) ;;
+    *) fail "case24: expected the doctor to name both indexes and count by the newest, got: '$doctor'" ;;
+esac
 rm -r "$home24/Library/Developer"
+doctor24
+case "$doctor" in
+    *"No DerivedData"*) fail "case24: the doctor failed where the kept index does alone: '$doctor'" ;;
+    *"$kept24/index-store"*"No Swift files newer than the index."*) ;;
+    *) fail "case24: expected the doctor to do with the kept index alone, got: '$doctor'" ;;
+esac
 run_hook "$p24" "$home24"
 case "$output" in
     *"no Swift file is newer"*) ;;
@@ -632,8 +646,13 @@ for other in "2 $p24/Kept.xcodeproj" "1 $p24/Elsewhere/Kept.xcodeproj"; do
         *"No Xcode index found for Kept"*) ;;
         *) fail "case24: used a state of another format or project ($other): '$output'" ;;
     esac
+    doctor24
+    case "$doctor" in
+        *"No DerivedData folder for 'Kept'"*) ;;
+        *) fail "case24: the doctor used a state of another format or project ($other): '$doctor'" ;;
+    esac
 done
-ok 'an index kept by a language server counts, beside one of Xcode or alone'
+ok 'an index kept by a language server counts, beside one of Xcode or alone, also for the doctor'
 
 # ── Case 19: the plugin registers both starts ─────────────────────────────────
 HOOKS_JSON="${SCRIPT_DIR}/../../hooks/hooks.json"

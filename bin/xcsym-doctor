@@ -8,7 +8,8 @@
 #   4. The xcsym binary is present and executable.
 #   5. An Xcode project can be located (either via `--project` or by
 #      scanning the current working directory).
-#   6. The index store for that project exists under DerivedData.
+#   6. An index store for that project exists: Xcode's under DerivedData, or the
+#      one a language server keeps.
 #   7. Source files are not newer than the index (freshness).
 #
 # Each check prints `[ OK ]` or `[FAIL]` with a remediation hint. Exits
@@ -263,7 +264,31 @@ if [[ -z "$dd_dir" ]]; then
     dd_dir="$dd_fallback"
 fi
 
-if [[ -z "$dd_dir" ]]; then
+# Mirrors hooks/session-start.sh#kept_store.
+# kept_store: the index that a language server keeps for this project, or nothing.
+# Of several, one a platform, the one written last.
+project_dir=$(dirname "$project_real")
+kept_store() {
+    local home="$HOME/Library/Application Support/ios-dev-tools/lsp" state project newest=""
+    if [[ "${IOS_LSP_HOME:-}" == /* ]]; then home="$IOS_LSP_HOME"; fi
+    field() { plutil -extract "$1" raw -o - "$2" 2>/dev/null || true; }
+    for state in "$home"/*/state.json; do
+        [[ -f "$state" && "$(field format "$state")" == 1 ]] || continue
+        project=$(physical "$(field project "$state")")
+        [[ "${project%/*}" == "$project_dir" && -d "$(field indexStorePath "$state")/v5/units" ]] || continue
+        # With several projects in the folder, only the one named.
+        if [[ "$project" != "$project_real" ]] && (( $(ls -d "$project_dir"/*.xcodeproj 2>/dev/null | wc -l) > 1 )); then continue; fi
+        if [[ -z "$newest" || "$state" -nt "$newest" ]]; then newest="$state"; fi
+    done
+    if [[ -n "$newest" ]]; then field indexStorePath "$newest"; fi
+}
+kept=$(kept_store)
+
+index_stores=()
+if [[ -n "$dd_dir" ]]; then index_stores+=("${dd_dir}/Index.noindex/DataStore"); fi
+if [[ -n "$kept" ]]; then index_stores+=("$kept"); fi
+
+if (( ${#index_stores[@]} == 0 )); then
     if (( ${#dd_mismatched[@]} > 0 )); then
         fail "No DerivedData container for '$project_name' matches workspace '$PROJECT'." \
              "Mismatched candidate(s): ${dd_mismatched[*]}."
@@ -271,15 +296,6 @@ if [[ -z "$dd_dir" ]]; then
         fail "No DerivedData folder for '$project_name' under $dd_default_base${dd_custom_base:+ or $dd_custom_base}." \
              "Open the project in Xcode and build it at least once (Cmd+B)."
     fi
-    echo
-    echo "Some checks failed; see above."
-    exit 1
-fi
-
-index_store="${dd_dir}/Index.noindex/DataStore"
-if [[ ! -d "$index_store" ]]; then
-    fail "DerivedData folder exists but has no Index.noindex/DataStore." \
-         "Build with indexing enabled. In Xcode: Settings → General → Indexing."
     echo
     echo "Some checks failed; see above."
     exit 1
@@ -293,16 +309,17 @@ fi
 # `-nt` is a bash mtime comparison, so this costs no fork and is neutral
 # between the GNU and BSD `stat` flavours. Same reference as
 # hooks/session-start.sh, deliberately: the two must never disagree.
-fresh_ref="$index_store"
+fresh_ref="${index_stores[0]}"
 while IFS= read -r d; do
     [[ -n "$d" ]] || continue
     [[ "$d" -nt "$fresh_ref" ]] && fresh_ref="$d"
-done < <(find "$index_store" -type d 2>/dev/null)
+done < <(find "${index_stores[@]}" -type d 2>/dev/null)
 
 # /usr/bin/stat explicitly: a GNU coreutils `stat` earlier on PATH reads
 # `-f` as --file-system and prints filesystem stats instead of the date.
 index_mtime_human=$(/usr/bin/stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$fresh_ref" 2>/dev/null || echo "unknown")
-pass "Index store: $index_store"
+if [[ -n "$dd_dir" ]]; then pass "Index store: ${index_stores[0]}"; fi
+if [[ -n "$kept" ]]; then pass "Index store kept by a language server: $kept"; fi
 pass "Last indexed: $index_mtime_human"
 
 # -------- freshness ---------------------------------------------------------
@@ -338,7 +355,6 @@ own_files() {
         }'
 }
 
-project_dir=$(dirname "$PROJECT")
 # Same scan as hooks/session-start.sh, against the same $fresh_ref: find
 # compares mtimes itself (a stat fork per file took ~2 min on a 43k-file repo)
 # and vendored trees are pruned, since an Xcode build would not refresh them.

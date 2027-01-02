@@ -20,9 +20,7 @@ Set up xcsym for the project in the current folder. Ask before any `xcodebuild b
 2. **Project and index.** Run `${CLAUDE_PLUGIN_ROOT}/bin/xcsym-doctor` and report the project,
    the index and its date, the files newer than it, and any failed check. If it finds no
    project, stop. For another project, pass `--project <path>`.
-3. **Build.** Only when the index is missing or older than some files, or when asked. The
-   doctor does not see an index a language server keeps: where it finds none, call `status` with
-   the project's path first, and do not build for a missing index if it answers. Let the
+3. **Build.** Only when the index is missing or older than some files, or when asked. Let the
    user choose first: build all schemes now, which can take minutes, or build in Xcode.
    - `xcodebuild -list`, with `-project` or `-workspace`, gives the schemes. Skip those that
      end in "Tests".
